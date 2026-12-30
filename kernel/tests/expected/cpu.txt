@@ -9,4 +9,6 @@ adapter: 1, 26 bytes
   1010102: 2 0 0 0 0 0
   1010c: 50 4e 54 0
   no room: 0, error 122, nothing behind it
+boot time: always the same, for a child too
+this process: started at the same time in the list of all
 [exit 0]

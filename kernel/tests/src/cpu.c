@@ -1,6 +1,7 @@
 // What Windows says of the processor: no more than there is (on the VM both that are looked for: 30 AES and SHA, 31 CRC32), and
 // nothing that Windows of this build does not know (from 32 on). And what it says of the memory that is built in, from the
-// tables of the firmware (Settings, About), and of a network adapter to a program without rights.
+// tables of the firmware (Settings, About), and of a network adapter to a program without rights. And since when it runs: the same
+// for everybody each time, as programs find a process by its id and the time it was started at.
 // link: ntdll.dll kernelbase.dll
 #include "test.h"
 
@@ -10,6 +11,15 @@ IMPORT i32 GlobalMemoryStatusEx(void*);
 IMPORT u32 GetSystemFirmwareTable(u32, u32, void*, u32);
 IMPORT u32 EnumSystemFirmwareTables(u32, void*, u32);
 IMPORT i32 NtQuerySystemInformation(u32, void*, u32, u32*);
+IMPORT i32 NtQueryInformationProcess(HANDLE, u32, void*, u32, u32*);
+IMPORT u32 GetCurrentProcessId(void);
+IMPORT u32 GetModuleFileNameW(void*, u16*, u32);
+IMPORT u32 WaitForSingleObject(HANDLE, u32);
+IMPORT int GetExitCodeProcess(HANDLE, u32*);
+IMPORT const u16* GetCommandLineW(void);
+typedef struct { u32 cb; void *r, *desktop, *title; u32 x[8]; u16 show, cb2; void* r2; HANDLE in, out, err; } STARTUP;
+typedef struct { HANDLE process, thread; u32 pid, tid; } STARTED;
+IMPORT int CreateProcessW(const u16*, u16*, void*, void*, int, u32, void*, const u16*, STARTUP*, STARTED*);
 IMPORT HANDLE CreateFileW(const u16*, u32, u32, void*, u32, u32, HANDLE);
 IMPORT int DeviceIoControl(HANDLE, u32, void*, u32, void*, u32, u32*, void*);
 
@@ -69,12 +79,56 @@ static void adapter(void) {
     say("  no room: %d, error %d, %s\n", ok, GetLastError(), b[10] == 0xCC ? "nothing behind it" : "WRITTEN BEHIND IT");
 }
 
+static u64 started_at(void) {
+    u64 t[6] = {0};  // {boot time, time, time zone, ...}
+    NtQuerySystemInformation(3, t, sizeof t, 0);
+    return t[0];
+}
+// When the process was started, from the list of all.
+static u64 listed(HANDLE pid) {
+    static u8 b[1 << 20];
+    if (NtQuerySystemInformation(5, b, sizeof b, 0) < 0) return 0;
+    for (u8* p = b;; p += *(u32*)p) {
+        if (*(HANDLE*)(p + 0x50) == pid) return *(u64*)(p + 0x20);
+        if (!*(u32*)p) return 0;
+    }
+}
+static u64 created(HANDLE process) {
+    u64 t[4] = {0};
+    NtQueryInformationProcess(process, 4, t, sizeof t, 0);
+    return t[0];
+}
+static void times(void) {
+    const u64 boot = started_at();
+    u32 others = 0, unlike = 0, code = 0;
+    for (u32 i = 0; i < 20000; ++i) others += started_at() != boot;
+    say("boot time: %s", others ? "NOT ALWAYS THE SAME" : "always the same");
+    static u16 self[300];
+    static STARTUP su = {sizeof su};
+    STARTED child = {0};
+    GetModuleFileNameW(0, self, 300);
+    u16 line[] = L"cpu child";
+    if (!CreateProcessW(self, line, 0, 0, 0, 0, 0, 0, &su, &child)) say(", no child: error %d", GetLastError());
+    for (u32 i = 0; i < 200; ++i) {
+        const u64 me = created((HANDLE)-1);
+        unlike += !me || me != listed((HANDLE)(u64)GetCurrentProcessId());
+    }
+    WaitForSingleObject(child.process, 10000);
+    GetExitCodeProcess(child.process, &code);
+    say(", for a child %s\n", code == (u32)boot ? "too" : "ANOTHER");
+    say("this process: %s\n", unlike ? "STARTED AT ANOTHER TIME IN THE LIST OF ALL" : "started at the same time in the list of all");
+}
+
 void start(void) {
+    const u16* line = GetCommandLineW();
+    while (*line) ++line;
+    if (line[-1] == 'd') ExitProcess((u32)started_at());  // "cpu child"
     say("features:");
     for (u32 i = 0; i < 64; ++i)
         if (IsProcessorFeaturePresent(i)) say(" %d", i);
     say("\n");
     memory();
     adapter();
+    times();
     ExitProcess(0);
 }
