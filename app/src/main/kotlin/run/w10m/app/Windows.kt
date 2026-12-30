@@ -1036,6 +1036,8 @@ class Windows(private val context: Context) {
      * to WP 7.1 (1793 = 0x0701) and enables Start-tile Fast App Resume in StateRepository-Machine.srd while Windows
      * is stopped.
      * Verified against W10M 10.0.15254:
+     * - pacmanserver.dll!0x18015a010: RuntimeType is 1 = Native, 2 = Silverlight/XAML, 3 = XNA, 4 = Modern Native (WP8).
+     *   1 is what Windows' own programs have. They are in Xap too, with version 1792, so only RuntimeType keeps them out.
      * - execmanserver.dll!0x180085004..0x18008503c: dehydrates/kills TaskHost.exe on Start ONLY when RuntimeType is 2/3
      *   and AppPlatformVersion == 7.0; for 7.1+ it Freezes (0x41) and keeps the app dormant in RAM for Fast App Switching.
      * - pacmanserver.dll!0x18015b390..0x18015b408 & enum table 0x180094710: ActivationPolicy 0=Resume, 1=ResumeSameParams,
@@ -1065,7 +1067,7 @@ class Windows(private val context: Context) {
                             "WHERE ApplicationPlatformVersion = 1792 " +
                             "AND _XapID IN (SELECT ProductId FROM Task WHERE RuntimeType != 1)",
                     )
-                    Log.i("W10M", "Upgraded $count WP 7.0 XNA/Silverlight app(s) to 7.1 Fast App Switching")
+                    Log.i("W10M", "Upgraded $count WP 7.0 app(s) to 7.1 Fast App Switching")
                 }
                 val policyCount = db.rawQuery(
                     "SELECT COUNT(*) FROM Task WHERE TaskType = 1 AND RuntimeType != 1 AND ActivationPolicy = 2",
