@@ -67,6 +67,36 @@ impl<'a> Planes<'a> {
     }
 }
 
+impl Planes<'_> {
+    /// The size of what copy_half() gives: both even, as NV12 wants it.
+    pub fn half(&self) -> (usize, usize) {
+        (self.width / 4 * 2, self.height / 4 * 2)
+    }
+
+    /// As NV12 with half the width and height: each sample is the mean of four. The range stays as it is.
+    pub fn copy_half(&self, to: &mut [u8]) {
+        let (width, height) = self.half();
+        let (light, colour) = to.split_at_mut(width * height);
+        let mean = |a: u8, b: u8, c: u8, d: u8| ((a as u16 + b as u16 + c as u16 + d as u16 + 2) >> 2) as u8;
+        for (row, to) in light.chunks_exact_mut(width).enumerate() {
+            let line = |n: usize| self.y[n * self.y_row..][..width * 2].chunks_exact(2);
+            to.iter_mut().zip(line(row * 2)).zip(line(row * 2 + 1)).for_each(|((t, a), b)| *t = mean(a[0], a[1], b[0], b[1]));
+        }
+        // Of `width / 2` samples of each colour in a row the second of the last pair ends the plane: nothing behind it is read.
+        let (pairs, step) = (width / 2, self.uv_step);
+        for (row, to) in colour.chunks_exact_mut(width).enumerate() {
+            for (plane, first) in [(self.u, 0), (self.v, 1)] {
+                let used = (pairs * 2 - 1) * step + 1;
+                let (a, b) = (&plane[row * 2 * self.uv_row..][..used], &plane[(row * 2 + 1) * self.uv_row..][..used]);
+                for (n, t) in to.chunks_exact_mut(2).enumerate() {
+                    let (l, r) = (n * 2 * step, (n * 2 + 1) * step);
+                    t[first] = mean(a[l], a[r], b[l], b[r]);
+                }
+            }
+        }
+    }
+}
+
 fn light_limited(v: u8) -> u8 {
     (16 + ((v as u16 * 220 + 128) >> 8)) as u8
 }
@@ -141,6 +171,32 @@ mod tests {
     }
 
     #[test]
+    fn half_the_size() {
+        // 70 x 6 has colours of 35 x 3; what is left over at the right and below is cut off.
+        let (w, h) = (70usize, 6usize);
+        let ys: Vec<u8> = (0..w * h).map(|i| (i % w * 2 + i / w * 4) as u8).collect();
+        let (us, vs): (Vec<u8>, Vec<u8>) = ((0..105).map(|i| (i % 35 * 4 + i / 35 * 8) as u8).collect(), (0..105).map(|i| (250 - i % 35 * 4 - i / 35 * 8) as u8).collect());
+        let uv: Vec<u8> = us.iter().zip(&vs).flat_map(|(u, v)| [*u, *v]).collect();
+        for (u, v, row, step) in [(&us[..], &vs[..], 35, 1), (&uv[..uv.len() - 1], &uv[1..], 70, 2)] {
+            let p = Planes::new(w as i32, h as i32, &ys, u, v, w as i32, row, step, Range::Limited).unwrap();
+            assert_eq!(p.half(), (34, 2));
+            let mut to = vec![0u8; 34 * 2 * 3 / 2];
+            p.copy_half(&mut to);
+            for y in 0..2 {
+                for x in 0..34 {
+                    assert_eq!(to[y * 34 + x] as usize, x * 4 + y * 8 + 3);
+                }
+            }
+            for x in 0..17 {
+                assert_eq!((to[68 + x * 2] as usize, to[68 + x * 2 + 1] as usize), (x * 8 + 6, 250 - x * 8 - 6));
+            }
+        }
+        // The last sample of a colour is the last byte that there is.
+        let p = Planes::new(64, 8, &[1; 512], &[2; 127 + 128], &[3; 127 + 128], 64, 64, 2, Range::Limited);
+        p.unwrap().copy_half(&mut [0; 32 * 4 * 3 / 2]);
+    }
+
+    #[test]
     #[ignore = "how long a picture takes; with --release"]
     fn pace() {
         let (w, h) = (1920, 1440);
@@ -153,5 +209,10 @@ mod tests {
             }
             println!("{} us for a picture", t.elapsed().as_micros() / 100);
         }
+        let t = std::time::Instant::now();
+        for _ in 0..100 {
+            Planes::new(w as i32, h as i32, &y, &uv[..w * h / 2 - 1], &uv[1..], w as i32, w as i32, 2, Range::Limited).unwrap().copy_half(&mut to[..w * h * 3 / 8]);
+        }
+        println!("{} us for a small one", t.elapsed().as_micros() / 100);
     }
 }

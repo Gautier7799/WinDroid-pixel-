@@ -50,6 +50,8 @@ struct Slot {
     std::atomic<u32> seq;    // changed when something this process may wait for did
     std::atomic<u32> mail;   // the same for messages of ports, whose readers look for themselves
     std::atomic<u32> readers;
+    std::atomic<u32> state_news;  // shared non-ALPC state changed
+    std::atomic<u32> alpc_news;   // an ALPC port got a message or disconnected
     i32 host_pid;
     Cell* process;
     std::atomic<u32> key_news;     // it has to look at the registry's journal
@@ -209,12 +211,33 @@ void wake_holders(u64 slots) {
     while (slots) {
         int i = __builtin_ctzll(slots);
         slots &= slots - 1;
+        s.slots[i].state_news.store(1, std::memory_order_release);
         s.slots[i].seq.fetch_add(1);
         futex(&s.slots[i].seq, FUTEX_WAKE, 0x7FFFFFFF);
     }
 }
 
 void changed(Cell* c) { wake_holders(c->holders); }
+
+void alpc_changed(Cell* c) {
+    u64 slots = c->holders & ~my_slot_bit();
+    State& s = state();
+    while (slots) {
+        int i = __builtin_ctzll(slots);
+        slots &= slots - 1;
+        s.slots[i].alpc_news.store(1, std::memory_order_release);
+        s.slots[i].seq.fetch_add(1);
+        futex(&s.slots[i].seq, FUTEX_WAKE, 0x7FFFFFFF);
+    }
+}
+
+void alpc_changed_here() {
+    if (g_slot < 0) return;
+    Slot& me = state().slots[g_slot];
+    me.alpc_news.store(1, std::memory_order_release);
+    me.seq.fetch_add(1);
+    futex(&me.seq, FUTEX_WAKE, 0x7FFFFFFF);
+}
 
 static void ring(Slot& s) {
     s.mail.fetch_add(1);
@@ -558,6 +581,7 @@ void attach(u64 parent_pid) {
     if (g_slot < 0) fatal("too many processes in the session");
     Slot& me = s.slots[g_slot];
     me.waits_for_keys = me.key_news = me.oplocks = me.oplock_news = 0;  // of who had the slot before
+    me.state_news = me.alpc_news = 0;
     me.host_pid = getpid();
     Cell* c = new_cell(ObjType::Process);
     c->pid = static_cast<u64>(getpid()) * 8;
@@ -1134,14 +1158,18 @@ void bridge_loop(std::atomic<u32>* seq) {
                 exit_process(status);
             }).detach();
         }
-        {
+        const int slot = g_slot;
+        const bool alpc_hit = slot >= 0 && state().slots[slot].alpc_news.exchange(0);
+        const bool state_hit = slot >= 0 && state().slots[slot].state_news.exchange(0);
+        if (alpc_hit || state_hit) {
             std::lock_guard lk(wait_mutex());
-            alpc_announce();
-            wake_shared();
+            if (alpc_hit) alpc_announce();
+            if (state_hit) wake_shared();
+            else if (alpc_hit) wake_shared_ports();
         }
-        dxgk::look_again();
-        if (const int slot = g_slot; slot >= 0 && state().slots[slot].key_news.exchange(0)) look_at_told_keys();
-        if (const int slot = g_slot; slot >= 0 && state().slots[slot].oplock_news.exchange(0)) look_at_oplocks();
+        if (state_hit) dxgk::look_again();
+        if (slot >= 0 && state().slots[slot].key_news.exchange(0)) look_at_told_keys();
+        if (slot >= 0 && state().slots[slot].oplock_news.exchange(0)) look_at_oplocks();
         while (seq->load() == seen) futex(seq, FUTEX_WAIT, seen);
     }
 }

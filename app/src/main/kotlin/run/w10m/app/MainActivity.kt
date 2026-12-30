@@ -6,6 +6,7 @@ import android.app.Dialog
 import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.content.res.Configuration
 import android.content.res.ColorStateList
 import android.graphics.Color
 import android.graphics.Typeface
@@ -15,7 +16,6 @@ import android.os.Build
 import android.os.Bundle
 import android.os.SystemClock
 import android.provider.Settings
-import android.view.Display
 import android.view.Gravity
 import android.view.KeyEvent
 import android.view.Surface
@@ -36,6 +36,7 @@ class MainActivity : Activity() {
     private lateinit var session: Session
     private lateinit var updater: AppUpdater
     private lateinit var screen: Screen
+    private lateinit var viewport: FrameLayout
     private lateinit var root: FrameLayout
     private lateinit var panel: Panel
 
@@ -55,9 +56,12 @@ class MainActivity : Activity() {
         updater.onAppStart()
 
         screen = Screen(this)
+        viewport = FrameLayout(this).apply {
+            addView(screen, FrameLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT, Gravity.CENTER))
+        }
         root = FrameLayout(this).apply {
             setBackgroundColor(Color.BLACK)
-            addView(screen, FrameLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT, Gravity.CENTER))
+            addView(viewport, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
             setOnApplyWindowInsetsListener { _, insets ->
                 bars = insets.getInsetsIgnoringVisibility(WindowInsets.Type.statusBars() or WindowInsets.Type.displayCutout()).top
                 placeMenu()
@@ -71,9 +75,11 @@ class MainActivity : Activity() {
 
         session.page = this
         screen.onSeen = { yes ->
-            if (yes) applyDisplayRefreshRate()
+            surfaceReady = yes
+            applyDisplayRefreshRate()
             // The page before this one can lose its surface after this one has got its own; Windows would stop drawing.
             if (session.page === this) session.seen(yes)
+            updateSensors()
         }
         screen.onTouch = { ms, fingers ->
             if (session.state == Session.State.Running) session.link?.touch(ms, fingers)
@@ -83,7 +89,10 @@ class MainActivity : Activity() {
             if (session.windows.showFps) countHudFrame()
         }
         session.frame?.let { screen.show(it) }
-        session.onState = ::show
+        session.onState = {
+            show(it)
+            updateSensors()
+        }
         session.onNewColors = { show(session.state) }
         volumeControlStream = android.media.AudioManager.STREAM_MUSIC
         session.onSoundHint = { h ->
@@ -93,6 +102,7 @@ class MainActivity : Activity() {
             }
             runOnUiThread { Toast.makeText(this, text, Toast.LENGTH_LONG).show() }
         }
+        root.viewTreeObserver.addOnWindowFocusChangeListener { updateSensors() }
         session.camera.onAsk = ::askForCamera
         session.microphone.onAsk = ::askForMicrophone
         session.wifi.onAsk = ::askForNames
@@ -145,10 +155,12 @@ class MainActivity : Activity() {
     private fun placeMenu() {
         val windows = session.state == Session.State.Running
         val onBlack = black.visibility == View.VISIBLE
-        val free = (root.height - screen.height) / 2
+        val top = if (session.belowBars) bars else 0
+        if (viewport.paddingTop != top) viewport.setPadding(0, top, 0, 0)
+        val free = (root.height - top - screen.height) / 2
         val beside = free >= look.epx(40)
         // Below the camera, if that is in the corner's height and there is room.
-        val menuY = (if (!windows) bars else if (beside) maxOf((free - look.epx(48)) / 2, minOf(bars, free - look.epx(48))) else 0).toFloat()
+        val menuY = (if (!windows) bars else top + (if (beside) maxOf((free - look.epx(48)) / 2, minOf(bars - top, free - look.epx(48))) else 0)).toFloat()
         menu.translationY = menuY
         fpsBadge.translationY = menuY
         // It is white on black there, whatever Windows' colours are: what is beside Windows' screen is black.
@@ -157,7 +169,14 @@ class MainActivity : Activity() {
         menu.alpha = if (windows && !beside) 0.5f else 1f
     }
 
+    /** The picture has its surface. Android takes it away when nothing of the page is to be seen any more, not for a question over it. */
+    private var surfaceReady = false
     private var resumed = false
+
+    override fun onMultiWindowModeChanged(inMultiWindow: Boolean, config: Configuration) {
+        super.onMultiWindowModeChanged(inMultiWindow, config)
+        if (::screen.isInitialized) applyDisplayRefreshRate()
+    }
 
     /**
      * Android's own list of networks, in a panel over Windows, or as a page where Android has no such panel. False: it does not open.
@@ -172,6 +191,7 @@ class MainActivity : Activity() {
         super.onPause()
         resumed = false
         updater.onActivityPaused(this)
+        updateSensors()
     }
 
     override fun onResume() {
@@ -185,6 +205,13 @@ class MainActivity : Activity() {
         askForMicrophone()
         askForNames()
         updater.onActivityResumed(this)
+        updateSensors()
+    }
+
+    /** Readings go to Windows only while this page shows it and has the focus. */
+    private fun updateSensors() {
+        if (session.page !== this) return
+        session.sensors.foreground(resumed && hasWindowFocus() && surfaceReady && session.state == Session.State.Running)
     }
 
     private fun updateFpsHud() {
@@ -216,28 +243,37 @@ class MainActivity : Activity() {
         }
     }
 
-    /** Detects the display's max refresh rate and requests the matching high-refresh display mode & Surface rate. */
+    /**
+     * Finds the display's highest rate, for Auto and before the kernel starts, and asks for the chosen rate while Windows runs and is seen.
+     * A question or Android's own bar over Windows does not end that: Windows goes on behind it, and the rate would change to and fro.
+     */
     private fun applyDisplayRefreshRate() {
-        val d: Display = display ?: return
-        val current = d.mode ?: return
-        val sameSize = d.supportedModes.filter {
+        val d = display
+        val current = d?.mode
+        val modes = if (current == null) emptyList() else d.supportedModes.filter {
             it.physicalWidth == current.physicalWidth && it.physicalHeight == current.physicalHeight
         }.ifEmpty { listOf(current) }
-        val maxHz = sameSize.maxOf { kotlin.math.round(it.refreshRate).toInt() }.coerceIn(30, 240)
-        session.displayMaxRefreshRate = maxHz
-        val targetHz = session.targetRefreshRate()
-        val chosen = sameSize.minByOrNull { kotlin.math.abs(it.refreshRate - targetHz) } ?: current
-        if (window.attributes.preferredDisplayModeId != chosen.modeId) {
-            window.attributes = window.attributes.apply { preferredDisplayModeId = chosen.modeId }
+        if (modes.isNotEmpty()) {
+            session.displayMaxRefreshRate = modes.maxOf { kotlin.math.round(it.refreshRate).toInt() }.coerceIn(30, 240)
         }
+
+        val active = surfaceReady && !isInMultiWindowMode && session.state == Session.State.Running
+        val hz = if (active && modes.isNotEmpty()) session.targetRefreshRate() else 0
+        val mode = if (hz == 0) 0 else modes.minBy { kotlin.math.abs(it.refreshRate - hz) }.modeId
+        val attrs = window.attributes
+        if (attrs.preferredDisplayModeId != mode) {
+            attrs.preferredDisplayModeId = mode
+            window.attributes = attrs
+        }
+
         val surface = screen.holder.surface
-        if (surface != null && surface.isValid) {
-            runCatching {
-                surface.setFrameRate(
-                    targetHz.toFloat(),
-                    Surface.FRAME_RATE_COMPATIBILITY_FIXED_SOURCE,
-                    Surface.CHANGE_FRAME_RATE_ONLY_IF_SEAMLESS,
-                )
+        if (surfaceReady && surface.isValid) {
+            try {
+                // This is interactive content. Zero clears the previous request on a live surface.
+                surface.setFrameRate(hz.toFloat(), Surface.FRAME_RATE_COMPATIBILITY_DEFAULT,
+                    Surface.CHANGE_FRAME_RATE_ONLY_IF_SEAMLESS)
+            } catch (_: IllegalStateException) {
+                // A replacement surface gets the current request in surfaceChanged.
             }
         }
     }
@@ -356,6 +392,7 @@ class MainActivity : Activity() {
             session.page = null
             session.onState = {}
             session.onNewColors = {}
+            session.sensors.foreground(false)
             session.onSoundHint = {}
             session.camera.onAsk = {}
             session.microphone.onAsk = {}
@@ -389,8 +426,10 @@ class MainActivity : Activity() {
         if (!fullscreen) panel.show(s)
         menu.visibility = if (closing) View.GONE else View.VISIBLE
         Look.dress(this, light = look.colors.light && !fullscreen)
+        if (fullscreen || s == Session.State.Starting) screen.setResolution(session.sessionWidth, session.sessionHeight)
         window.insetsController?.apply { if (fullscreen) hide(WindowInsets.Type.systemBars()) else show(WindowInsets.Type.systemBars()) }
         placeMenu()
+        applyDisplayRefreshRate()
         updateFpsHud()
         if (s is Session.State.Unpacking || closing) window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) else window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
     }

@@ -27,7 +27,7 @@ namespace pn::win32k {
 void session_init(int screen_w, int screen_h, const std::string& socket, const std::vector<std::string>& kernel_args);
 // Descriptors of the session that a child kernel keeps (fixed numbers).
 constexpr int kSessionFd = 180, kLivenessFd = 181, kFrameFd = 182, kSoundFd = 183, kZygoteFd = 184, kTimeFd = 185,
-              kCameraFd = 186, kMicrophoneFd = 187, kSessionFdEnd = 188;
+              kCameraFd = 186, kMicrophoneFd = 187, kVideoFd = 188, kSessionFdEnd = 189;
 // After AddressSpace::init: records the mapping, so Windows code sees it as memory.
 void session_register();
 
@@ -129,7 +129,7 @@ enum Slot {
     SLOT_KE, SLOT_ALPC, SLOT_REGISTRY, SLOT_USERS_SESSION, SLOT_SESSION_DIBS, SLOT_API_HOOK, SLOT_PROC_HANDLES,
     SLOT_WNF, SLOT_WINDOW_HOOKS, SLOT_IDENTITIES, SLOT_COMPOSITION, SLOT_RAW_INPUT, SLOT_NAVIGATION,
     SLOT_TRACE, SLOT_GRAPHICS, SLOT_POWER, SLOT_PHONE, SLOT_GPU, SLOT_DEVICES, SLOT_CAMERA, SLOT_BUDGET, SLOT_WIFI,
-    SLOT_LANGUAGE,
+    SLOT_LANGUAGE, SLOT_MOTION,
     SLOT_COUNT = 48,
 };
 u64& session_slot(int i);
