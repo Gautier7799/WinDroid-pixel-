@@ -10,6 +10,7 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
+import android.content.res.Configuration
 import android.graphics.Typeface
 import android.graphics.drawable.ColorDrawable
 import android.net.ConnectivityManager
@@ -77,6 +78,7 @@ class SettingsActivity : Activity() {
     private var network: DefaultNetwork? = null
     private lateinit var graphics: View
     private lateinit var refreshValue: TextView
+    private lateinit var resolutionValue: TextView
     private lateinit var aotSummary: TextView
     private lateinit var aotButton: Button
 
@@ -165,6 +167,12 @@ class SettingsActivity : Activity() {
 
     /** The page that the activity was opened for. */
     private fun asked() = if (intent.getStringExtra(PAGE) == LOGS) Page.LOGS else Page.LIST
+
+    /** A new size of the display does not always make the page again. */
+    override fun onConfigurationChanged(new: Configuration) {
+        super.onConfigurationChanged(new)
+        updateResolutionLabel()
+    }
 
     override fun onSaveInstanceState(out: Bundle) {
         super.onSaveInstanceState(out)
@@ -353,6 +361,7 @@ class SettingsActivity : Activity() {
         restart = look.button(R.string.restart) { askPower(restart = true) }
         power = look.button()
         refreshValue = look.text(13f, look.soft)
+        resolutionValue = look.text(13f, look.soft)
         aotSummary = look.text(13f, look.soft)
         aotButton = look.button(R.string.aot_precompile) { askRebuildAot() }
         return page(Page.SYSTEM, systemBusy) {
@@ -378,6 +387,22 @@ class SettingsActivity : Activity() {
                 toggle(R.string.show_fps, R.string.show_fps_about, session.windows.showFps) { session.windows.showFps = it }
             }
             addView(graphics)
+            heading(R.string.settings_display)
+            addView(resolutionValue, look.full(8))
+            toggle(R.string.native_resolution, R.string.native_resolution_about, session.windows.nativeResolution) { on ->
+                if (session.windows.nativeResolution != on) {
+                    session.windows.nativeResolution = on
+                    updateResolutionLabel()
+                    askRestartForDisplay()
+                }
+            }
+            toggle(R.string.extend_cutout, R.string.extend_cutout_about, session.windows.extendIntoCutout) { on ->
+                if (session.windows.extendIntoCutout != on) {
+                    session.windows.extendIntoCutout = on
+                    updateResolutionLabel()
+                    askRestartForDisplay()
+                }
+            }
             heading(R.string.settings_performance)
             toggle(R.string.aot_auto_compile, R.string.aot_auto_compile_about, session.windows.autoCompileAot) { session.windows.autoCompileAot = it }
             addView(look.text().apply { setText(R.string.aot_precompile) }, look.full(16))
@@ -521,6 +546,20 @@ class SettingsActivity : Activity() {
             .show()
     }
 
+    private fun updateResolutionLabel() {
+        val (w, h) = session.targetResolution()
+        resolutionValue.text = if (session.windows.nativeResolution) {
+            getString(R.string.display_resolution_native, w, h)
+        } else {
+            getString(R.string.display_resolution_default, w, h)
+        }
+    }
+
+    private fun askRestartForDisplay() {
+        val same = session.targetResolution() == session.sessionWidth to session.sessionHeight
+        if (session.state == Session.State.Running && !session.settingUp && !same) askPower(restart = true, why = getString(R.string.display_restart_message))
+    }
+
     private fun updateAotSummary() {
         val info = session.windows.aotCacheInfo()
         aotSummary.text = if (info.moduleCount > 0) {
@@ -644,6 +683,7 @@ class SettingsActivity : Activity() {
         }
         graphics.showIf(w.gpuDriver())
         updateRefreshLabel()
+        updateResolutionLabel()
         updateAotSummary()
         showImage(s)
     }
@@ -786,7 +826,7 @@ class SettingsActivity : Activity() {
     /** What it means to stop Windows now. */
     private fun warning() = getString(if (session.settingUp) R.string.image_ask_setting_up else R.string.image_ask_running)
 
-    private fun askPower(restart: Boolean) {
+    private fun askPower(restart: Boolean, why: String? = null) {
         val current = session.link ?: return
         val message = when {
             restart -> R.string.restart_confirm
@@ -795,7 +835,7 @@ class SettingsActivity : Activity() {
         }
         Ask(
             this, getString(if (restart) R.string.restart_title else R.string.turn_off_title),
-            getString(message), if (restart) R.string.restart else R.string.turn_off,
+            listOfNotNull(why, getString(message)).joinToString("\n\n"), if (restart) R.string.restart else R.string.turn_off,
         ) {
             if (session.confirmPower(current, restart)) openWindows()
         }.show()

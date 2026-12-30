@@ -36,6 +36,7 @@ class MainActivity : Activity() {
     private lateinit var session: Session
     private lateinit var updater: AppUpdater
     private lateinit var screen: Screen
+    private lateinit var viewport: FrameLayout
     private lateinit var root: FrameLayout
     private lateinit var panel: Panel
 
@@ -55,9 +56,12 @@ class MainActivity : Activity() {
         updater.onAppStart()
 
         screen = Screen(this)
+        viewport = FrameLayout(this).apply {
+            addView(screen, FrameLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT, Gravity.CENTER))
+        }
         root = FrameLayout(this).apply {
             setBackgroundColor(Color.BLACK)
-            addView(screen, FrameLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT, Gravity.CENTER))
+            addView(viewport, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
             setOnApplyWindowInsetsListener { _, insets ->
                 bars = insets.getInsetsIgnoringVisibility(WindowInsets.Type.statusBars() or WindowInsets.Type.displayCutout()).top
                 placeMenu()
@@ -151,10 +155,12 @@ class MainActivity : Activity() {
     private fun placeMenu() {
         val windows = session.state == Session.State.Running
         val onBlack = black.visibility == View.VISIBLE
-        val free = (root.height - screen.height) / 2
+        val top = if (session.belowBars) bars else 0
+        if (viewport.paddingTop != top) viewport.setPadding(0, top, 0, 0)
+        val free = (root.height - top - screen.height) / 2
         val beside = free >= look.epx(40)
         // Below the camera, if that is in the corner's height and there is room.
-        val menuY = (if (!windows) bars else if (beside) maxOf((free - look.epx(48)) / 2, minOf(bars, free - look.epx(48))) else 0).toFloat()
+        val menuY = (if (!windows) bars else top + (if (beside) maxOf((free - look.epx(48)) / 2, minOf(bars - top, free - look.epx(48))) else 0)).toFloat()
         menu.translationY = menuY
         fpsBadge.translationY = menuY
         // It is white on black there, whatever Windows' colours are: what is beside Windows' screen is black.
@@ -420,6 +426,7 @@ class MainActivity : Activity() {
         if (!fullscreen) panel.show(s)
         menu.visibility = if (closing) View.GONE else View.VISIBLE
         Look.dress(this, light = look.colors.light && !fullscreen)
+        if (fullscreen || s == Session.State.Starting) screen.setResolution(session.sessionWidth, session.sessionHeight)
         window.insetsController?.apply { if (fullscreen) hide(WindowInsets.Type.systemBars()) else show(WindowInsets.Type.systemBars()) }
         placeMenu()
         applyDisplayRefreshRate()

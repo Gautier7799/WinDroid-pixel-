@@ -84,6 +84,16 @@ class Windows(private val context: Context) {
         get() = choices.getBoolean("verbose_log", false)
         set(on) = choices.edit().putBoolean("verbose_log", on).apply()
 
+    /** Whether to use the Android device's portrait resolution instead of the default 1440x2560. Counts from the next start of Windows. */
+    var nativeResolution: Boolean
+        get() = choices.getBoolean("native_resolution", false)
+        set(on) = choices.edit().putBoolean("native_resolution", on).apply()
+
+    /** Whether Windows at the device's own resolution also gets the height of the status bar and camera cutout. */
+    var extendIntoCutout: Boolean
+        get() = choices.getBoolean("extend_into_cutout", false)
+        set(on) = choices.edit().putBoolean("extend_into_cutout", on).apply()
+
     /** Whether to automatically compile new or modified 32-bit libraries and apps on startup and in background. */
     // Off unless chosen: 1696 of an image's 1799 modules took 13 GB and six and a half minutes in a virtual machine, all before
     // Windows starts, and nothing looks at the free space. Without it a program's code is still kept as it is translated.
