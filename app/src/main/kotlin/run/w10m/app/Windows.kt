@@ -795,9 +795,15 @@ class Windows(private val context: Context) {
      * uncompiled or modified files (staying silent if everything is up to date).
      * When [force] is true (Settings -> Pre-compile), recompiles every 32-bit module from scratch.
      */
-    fun precompileAot(force: Boolean = false, started: (Process) -> Unit, progress: (done: Float?, detail: String?, counter: String?) -> Unit) {
+    fun precompileAot(
+        force: Boolean = false,
+        started: (Process) -> Unit,
+        skipped: () -> Boolean = { false },
+        progress: (done: Float?, detail: String?, counter: String?) -> Unit,
+    ) {
         syncOverlay()
         if (!force && !autoCompileAot) return
+        if (skipped()) return
         val kernel = File(libraries, "libpocketnt.so")
         val imageMarker = File(files, ".w10m-image")
         if (!kernel.isFile || !imageMarker.isFile || !File(drive, "Windows/SysArm32").isDirectory) return
@@ -814,26 +820,37 @@ class Windows(private val context: Context) {
             .redirectError(aotLog)
             .start()
         started(process)
-        process.inputStream.bufferedReader().forEachLine { line ->
-            val f = line.split(" ")
-            when (f.firstOrNull()) {
-                "p" -> if (f.size >= 4) {
-                    showedUi = true
-                    val idx = f[1].toIntOrNull() ?: 0
-                    val total = (f[2].toIntOrNull() ?: 1).coerceAtLeast(1)
-                    val name = f[3]
-                    progress(idx.toFloat() / total.toFloat(), name, "${(idx + 1).coerceAtMost(total)} / $total")
-                }
-                "d" -> if (f.size >= 6) {
-                    showedUi = true
-                    val doneCount = f[1].toIntOrNull() ?: 0
-                    val total = (f[2].toIntOrNull() ?: 1).coerceAtLeast(1)
-                    val name = f[3]
-                    progress(doneCount.toFloat() / total.toFloat(), name, "$doneCount / $total")
+        try {
+            process.inputStream.bufferedReader().forEachLine { line ->
+                if (skipped()) return@forEachLine
+                val f = line.split(" ")
+                when (f.firstOrNull()) {
+                    "p" -> if (f.size >= 4) {
+                        showedUi = true
+                        val idx = f[1].toIntOrNull() ?: 0
+                        val total = (f[2].toIntOrNull() ?: 1).coerceAtLeast(1)
+                        val name = f[3]
+                        progress(idx.toFloat() / total.toFloat(), name, "${(idx + 1).coerceAtMost(total)} / $total")
+                    }
+                    "d" -> if (f.size >= 6) {
+                        showedUi = true
+                        val doneCount = f[1].toIntOrNull() ?: 0
+                        val total = (f[2].toIntOrNull() ?: 1).coerceAtLeast(1)
+                        val name = f[3]
+                        progress(doneCount.toFloat() / total.toFloat(), name, "$doneCount / $total")
+                    }
                 }
             }
+        } catch (e: java.io.IOException) {
+            if (!skipped()) throw e
         }
         val code = process.waitFor()
+        if (skipped()) {
+            Log.i(Session.TAG, "AOT pre-compilation skipped by user (exit $code)")
+            // The files that it was writing: the next pass would remove them, but after a skip there may be none for long.
+            File(files, "c.aot").listFiles { f -> f.name.startsWith("new.") }?.forEach { it.delete() }
+            return
+        }
         if (code == 0) {
             aotStamp()?.let { want -> runCatching { aotStampFile.writeText(want) } }
             if (showedUi) progress(1f, context.getString(R.string.compiling_done), null)
@@ -845,7 +862,9 @@ class Windows(private val context: Context) {
     /** Lightweight stamp of app-install directories so newly installed 32-bit apps can be compiled in background. */
     fun appInstallStamp(): String {
         val dirs = listOf(
+            File(drive, "Data/PROGRAMS"),
             File(drive, "Data/PROGRAMS/WINDOWSAPPS"),
+            File(drive, "Data/Programs"),
             File(drive, "Data/Programs/WindowsApps"),
             File(drive, "Programs"),
             File(drive, "WPSystem"),

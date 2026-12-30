@@ -92,6 +92,8 @@ class Session private constructor(private val context: Context) : Link.Listener 
     private val motor = Motor(context)
     internal val sensors = PhoneSensors(context, main) { link?.sample(it) }
     private var process: Process? = null
+    @Volatile private var aotProcess: Process? = null
+    @Volatile private var aotSkipped = false
     @Volatile private var bgAotProcess: Process? = null
     private var lastAppInstallStamp: String? = null
     private var appInstallPendingSince: Long = 0L
@@ -276,6 +278,19 @@ class Session private constructor(private val context: Context) : Link.Listener 
         stop()
     }
 
+    /**
+     * Skips the active AOT pre-compilation pass: disables automatic startup/background AOT compilation
+     * (so 32-bit apps run with JIT until the user triggers a manual compile in Settings), stops the
+     * running `--aot` subprocess, and lets startup proceed straight into booting Windows.
+     */
+    fun skipAot() {
+        if ((state as? State.Unpacking)?.work != Windows.Work.COMPILE) return
+        windows.autoCompileAot = false
+        aotSkipped = true
+        aotProcess?.let { p -> runCatching { p.destroy() } }
+        become(State.Starting)
+    }
+
     /** Looks at a file that the user has chosen, before a download or a running Windows is given up for it. */
     fun check(pack: Uri, wrong: (why: String) -> Unit, good: (name: String) -> Unit) {
         Thread({
@@ -359,11 +374,26 @@ class Session private constructor(private val context: Context) : Link.Listener 
                 if (round != mine) return@Thread
                 val forceFullAot = forceAotRebuild
                 forceAotRebuild = false
-                windows.precompileAot(
-                    force = forceFullAot,
-                    started = { p -> main.post { if (round == mine) process = p else p.destroy() } },
-                ) { done, detail, counter ->
-                    later { become(State.Unpacking(Windows.Work.COMPILE, done, amount = detail, counter = counter)) }
+                aotSkipped = false
+                try {
+                    windows.precompileAot(
+                        force = forceFullAot,
+                        started = { p ->
+                            aotProcess = p
+                            if (aotSkipped) {
+                                runCatching { p.destroy() }
+                            } else {
+                                main.post { if (round == mine) process = p else p.destroy() }
+                            }
+                        },
+                        skipped = { aotSkipped },
+                    ) { done, detail, counter ->
+                        later {
+                            if (!aotSkipped) become(State.Unpacking(Windows.Work.COMPILE, done, amount = detail, counter = counter))
+                        }
+                    }
+                } finally {
+                    aotProcess = null
                 }
                 if (round != mine) return@Thread
                 windows.enableWp7FastAppSwitching()
