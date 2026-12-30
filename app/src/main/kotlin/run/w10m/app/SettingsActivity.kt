@@ -10,13 +10,16 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
+import android.content.res.Configuration
 import android.graphics.Typeface
 import android.graphics.drawable.ColorDrawable
+import android.net.ConnectivityManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.provider.Settings
 import android.text.TextUtils
 import android.text.format.DateUtils
 import android.text.format.Formatter
@@ -67,11 +70,15 @@ class SettingsActivity : Activity() {
     // System
     private lateinit var systemBusy: Bar
     private lateinit var systemState: TextView
+    private lateinit var restart: Button
     private lateinit var power: Button
     private lateinit var pin: Button
     private lateinit var pinHint: TextView
+    private lateinit var networkStatus: TextView
+    private var network: DefaultNetwork? = null
     private lateinit var graphics: View
     private lateinit var refreshValue: TextView
+    private lateinit var resolutionValue: TextView
     private lateinit var aotSummary: TextView
     private lateinit var aotButton: Button
 
@@ -161,6 +168,12 @@ class SettingsActivity : Activity() {
     /** The page that the activity was opened for. */
     private fun asked() = if (intent.getStringExtra(PAGE) == LOGS) Page.LOGS else Page.LIST
 
+    /** A new size of the display does not always make the page again. */
+    override fun onConfigurationChanged(new: Configuration) {
+        super.onConfigurationChanged(new)
+        updateResolutionLabel()
+    }
+
     override fun onSaveInstanceState(out: Bundle) {
         super.onSaveInstanceState(out)
         out.putString(PAGE, page.name)
@@ -174,11 +187,19 @@ class SettingsActivity : Activity() {
         updater.addListener(onUpdate)
         session.watch(onSession)
         showPortalState()
+        val connectivity = getSystemService(ConnectivityManager::class.java)
+        val callback = DefaultNetwork { showNetwork() }
+        network = callback
+        // Without a network the callback says nothing.
+        if (connectivity.activeNetwork == null) showNetwork()
+        connectivity.registerDefaultNetworkCallback(callback, main)
         if (page == Page.LOGS) main.post(refreshLog)
         main.post(refreshPinning)
     }
 
     override fun onPause() {
+        network?.let { getSystemService(ConnectivityManager::class.java).unregisterNetworkCallback(it) }
+        network = null
         session.unwatch(onSession)
         updater.removeListener(onUpdate)
         updater.settingsInFront = false
@@ -337,18 +358,25 @@ class SettingsActivity : Activity() {
     private fun systemPage(): View {
         systemBusy = Bar(this, look)
         systemState = look.text()
+        restart = look.button(R.string.restart) { askPower(restart = true) }
         power = look.button()
         refreshValue = look.text(13f, look.soft)
+        resolutionValue = look.text(13f, look.soft)
         aotSummary = look.text(13f, look.soft)
         aotButton = look.button(R.string.aot_precompile) { askRebuildAot() }
         return page(Page.SYSTEM, systemBusy) {
             heading(R.string.channel, first = true)
             addView(systemState, look.full(12))
+            addView(restart, look.own(14))
             addView(power, look.own(14))
             pin = look.button()
             pinHint = look.text(13f, look.soft)
             addView(pin, look.own(14))
             addView(pinHint, look.full(6))
+            heading(R.string.network_default)
+            networkStatus = look.text()
+            addView(networkStatus, look.full(12))
+            addView(look.button(R.string.network_manage) { openNetwork() }, look.own(12))
             graphics = look.column().apply {
                 heading(R.string.settings_graphics)
                 toggle(R.string.gpu, R.string.gpu_about, session.windows.gpu) { session.windows.gpu = it }
@@ -359,13 +387,74 @@ class SettingsActivity : Activity() {
                 toggle(R.string.show_fps, R.string.show_fps_about, session.windows.showFps) { session.windows.showFps = it }
             }
             addView(graphics)
+            heading(R.string.settings_display)
+            addView(resolutionValue, look.full(8))
+            toggle(R.string.native_resolution, R.string.native_resolution_about, session.windows.nativeResolution) { on ->
+                if (session.windows.nativeResolution != on) {
+                    session.windows.nativeResolution = on
+                    updateResolutionLabel()
+                    askRestartForDisplay()
+                }
+            }
+            toggle(R.string.extend_cutout, R.string.extend_cutout_about, session.windows.extendIntoCutout) { on ->
+                if (session.windows.extendIntoCutout != on) {
+                    session.windows.extendIntoCutout = on
+                    updateResolutionLabel()
+                    askRestartForDisplay()
+                }
+            }
             heading(R.string.settings_performance)
             toggle(R.string.aot_auto_compile, R.string.aot_auto_compile_about, session.windows.autoCompileAot) { session.windows.autoCompileAot = it }
             addView(look.text().apply { setText(R.string.aot_precompile) }, look.full(16))
             addView(aotSummary, look.full(4))
             addView(aotButton, look.own(10))
             toggle(R.string.verbose_log, R.string.verbose_log_about, session.windows.verboseLog) { session.windows.verboseLog = it }
+            heading(R.string.sensors)
+            toggle(R.string.share_sensors, R.string.share_sensors_about, session.windows.shareSensors) { on ->
+                session.windows.shareSensors = on
+                if (!on) session.sensors.end()
+            }
         }
+    }
+
+    private fun showNetwork() {
+        val n = network ?: return
+        if (n.current != null && n.kind == "none") return
+        val transport = getString(when (n.kind) {
+            "wifi" -> R.string.network_wifi
+            "cell" -> R.string.network_cell
+            "eth" -> R.string.network_eth
+            "other" -> R.string.network_other
+            else -> R.string.network_none
+        })
+        val details = buildList {
+            add(transport)
+            if (n.vpn) add("VPN")
+            if (n.metered) add(getString(R.string.network_metered))
+            if (n.privateDns) add(getString(R.string.network_private_dns))
+        }.joinToString(" · ")
+        val status = when {
+            n.blocked -> R.string.network_blocked
+            n.portal -> R.string.network_sign_in
+            n.validated -> R.string.network_online
+            else -> R.string.network_unknown
+        }
+        networkStatus.text = if (n.current == null) details else "$details\n" + getString(status)
+    }
+
+    private fun openNetwork() {
+        if (settingsBarred()) return
+        for (action in listOf(Settings.Panel.ACTION_INTERNET_CONNECTIVITY, Settings.Panel.ACTION_WIFI, Settings.ACTION_WIFI_SETTINGS)) {
+            try {
+                startActivity(Intent(action))
+                return
+            } catch (_: ActivityNotFoundException) {
+                continue
+            } catch (_: SecurityException) {
+                continue
+            }
+        }
+        Toast.makeText(this, R.string.network_unavailable, Toast.LENGTH_LONG).show()
     }
 
     private fun filesPage(): View {
@@ -455,6 +544,20 @@ class SettingsActivity : Activity() {
             }
             .setNegativeButton(android.R.string.cancel, null)
             .show()
+    }
+
+    private fun updateResolutionLabel() {
+        val (w, h) = session.targetResolution()
+        resolutionValue.text = if (session.windows.nativeResolution) {
+            getString(R.string.display_resolution_native, w, h)
+        } else {
+            getString(R.string.display_resolution_default, w, h)
+        }
+    }
+
+    private fun askRestartForDisplay() {
+        val same = session.targetResolution() == session.sessionWidth to session.sessionHeight
+        if (session.state == Session.State.Running && !session.settingUp && !same) askPower(restart = true, why = getString(R.string.display_restart_message))
     }
 
     private fun updateAotSummary() {
@@ -565,6 +668,7 @@ class SettingsActivity : Activity() {
         tell(Page.SYSTEM, says)
         showPinning()
         val off = s == Session.State.Off || s == Session.State.Limited || s is Session.State.Failed || s is Session.State.Choose
+        restart.showIf(s == Session.State.Running && !session.settingUp)
         power.showIf(s == Session.State.Running || off && !w.lacksPack())
         if (off) {
             power.setText(R.string.turn_on)
@@ -575,10 +679,11 @@ class SettingsActivity : Activity() {
             }
         } else {
             power.setText(R.string.turn_off)
-            power.setOnClickListener { askTurnOff() }
+            power.setOnClickListener { askPower(restart = false) }
         }
         graphics.showIf(w.gpuDriver())
         updateRefreshLabel()
+        updateResolutionLabel()
         updateAotSummary()
         showImage(s)
     }
@@ -721,9 +826,20 @@ class SettingsActivity : Activity() {
     /** What it means to stop Windows now. */
     private fun warning() = getString(if (session.settingUp) R.string.image_ask_setting_up else R.string.image_ask_running)
 
-    private fun askTurnOff() = Ask(
-        this, getString(R.string.turn_off_title), getString(if (session.settingUp) R.string.image_ask_setting_up else R.string.settings_turn_off_confirm), R.string.turn_off,
-    ) { session.turnOff() }.show()
+    private fun askPower(restart: Boolean, why: String? = null) {
+        val current = session.link ?: return
+        val message = when {
+            restart -> R.string.restart_confirm
+            session.settingUp -> R.string.image_ask_setting_up
+            else -> R.string.settings_turn_off_confirm
+        }
+        Ask(
+            this, getString(if (restart) R.string.restart_title else R.string.turn_off_title),
+            listOfNotNull(why, getString(message)).joinToString("\n\n"), if (restart) R.string.restart else R.string.turn_off,
+        ) {
+            if (session.confirmPower(current, restart)) openWindows()
+        }.show()
+    }
 
     private fun askDownload() {
         val w = session.windows
