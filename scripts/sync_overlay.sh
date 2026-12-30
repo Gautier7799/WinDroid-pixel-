@@ -34,6 +34,8 @@ copy_file "work/build/driver/aac/pntaac.dll"         "$OUT/Windows/System32/pnta
 copy_file "work/build/driver/aac/arm/pntaac.dll"     "$OUT/Windows/SysArm32/pntaac.dll"
 copy_file "work/build/driver/camera/pntcamera.dll"   "$OUT/Windows/System32/pntcamera.dll"
 copy_file "work/build/driver/camera/arm/pntcamera.dll" "$OUT/Windows/SysArm32/pntcamera.dll"
+copy_file "work/build/driver/video/pntvideo.dll"     "$OUT/Windows/System32/pntvideo.dll"
+copy_file "work/build/driver/video/arm/pntvideo.dll" "$OUT/Windows/SysArm32/pntvideo.dll"
 copy_file "work/build/driver/wifi-join/pntwifi.dll"  "$OUT/Windows/System32/pntwifi.dll"
 
 # Project-built ARM32 forwarder DLLs

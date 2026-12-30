@@ -2,7 +2,9 @@ package run.w10m.app
 
 import android.annotation.SuppressLint
 import android.app.Activity
+import android.app.ActivityManager
 import android.app.AlertDialog
+import android.app.admin.DevicePolicyManager
 import android.content.ActivityNotFoundException
 import android.content.ClipData
 import android.content.ClipboardManager
@@ -10,11 +12,13 @@ import android.content.Context
 import android.content.Intent
 import android.graphics.Typeface
 import android.graphics.drawable.ColorDrawable
+import android.net.ConnectivityManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.provider.Settings
 import android.text.TextUtils
 import android.text.format.DateUtils
 import android.text.format.Formatter
@@ -65,7 +69,12 @@ class SettingsActivity : Activity() {
     // System
     private lateinit var systemBusy: Bar
     private lateinit var systemState: TextView
+    private lateinit var restart: Button
     private lateinit var power: Button
+    private lateinit var pin: Button
+    private lateinit var pinHint: TextView
+    private lateinit var networkStatus: TextView
+    private var network: DefaultNetwork? = null
     private lateinit var graphics: View
     private lateinit var refreshValue: TextView
     private lateinit var aotSummary: TextView
@@ -103,6 +112,14 @@ class SettingsActivity : Activity() {
     private val refreshLog = object : Runnable {
         override fun run() {
             showLog()
+            main.postDelayed(this, 1000)
+        }
+    }
+
+    /** Android tells nobody that the user has unpinned the app with its gesture, and the page keeps the focus then. */
+    private val refreshPinning = object : Runnable {
+        override fun run() {
+            if (page == Page.SYSTEM) showPinning()
             main.postDelayed(this, 1000)
         }
     }
@@ -162,15 +179,25 @@ class SettingsActivity : Activity() {
         updater.addListener(onUpdate)
         session.watch(onSession)
         showPortalState()
+        val connectivity = getSystemService(ConnectivityManager::class.java)
+        val callback = DefaultNetwork { showNetwork() }
+        network = callback
+        // Without a network the callback says nothing.
+        if (connectivity.activeNetwork == null) showNetwork()
+        connectivity.registerDefaultNetworkCallback(callback, main)
         if (page == Page.LOGS) main.post(refreshLog)
+        main.post(refreshPinning)
     }
 
     override fun onPause() {
+        network?.let { getSystemService(ConnectivityManager::class.java).unregisterNetworkCallback(it) }
+        network = null
         session.unwatch(onSession)
         updater.removeListener(onUpdate)
         updater.settingsInFront = false
         updater.onActivityPaused(this)
         main.removeCallbacks(refreshLog)
+        main.removeCallbacks(refreshPinning)
         if (intent.getBooleanExtra(FROM_WINDOWS, false) && (session.state == Session.State.Off || session.state == Session.State.Closing)) session.stayOff = true
         super.onPause()
     }
@@ -194,6 +221,7 @@ class SettingsActivity : Activity() {
     }
 
     private fun opened() {
+        if (page == Page.SYSTEM) showPinning()
         main.removeCallbacks(refreshLog)
         if (page == Page.LOGS) {
             chooseLog()
@@ -285,9 +313,44 @@ class SettingsActivity : Activity() {
         }), LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f))
     }
 
+    // The launcher shortcut has its own task. Only the gear opens Settings on top of Windows.
+    private fun canPin() = !isTaskRoot && intent.getBooleanExtra(FROM_WINDOWS, false) &&
+        session.state == Session.State.Running && !isInMultiWindowMode &&
+        !getSystemService(DevicePolicyManager::class.java).isLockTaskPermitted(packageName)
+
+    private fun showPinning() {
+        val mode = getSystemService(ActivityManager::class.java).lockTaskModeState
+        val pinned = mode == ActivityManager.LOCK_TASK_MODE_PINNED
+        // Unpin stays available even if Windows shuts down. Never offer to leave a managed kiosk.
+        val visible = pinned || mode == ActivityManager.LOCK_TASK_MODE_NONE && canPin()
+        pin.showIf(visible)
+        pinHint.showIf(visible)
+        pin.setText(if (pinned) R.string.unpin_screen else R.string.pin_screen)
+        pinHint.setText(if (pinned) R.string.pinned_hint else R.string.pin_hint)
+        pin.setOnClickListener { changePinning(mode) }
+    }
+
+    private fun changePinning(mode: Int) {
+        // Never do the reverse of what the button said if Android changed state in the meantime.
+        if (mode != getSystemService(ActivityManager::class.java).lockTaskModeState) return showPinning()
+        try {
+            when (mode) {
+                ActivityManager.LOCK_TASK_MODE_PINNED -> stopLockTask()
+                ActivityManager.LOCK_TASK_MODE_NONE -> if (canPin()) startLockTask() else return showPinning()
+                else -> return
+            }
+            // Android pins the task, not this page. The system prompt does not necessarily take
+            // focus or return a result. Go back to Windows and read the actual state next time.
+            finish()
+        } catch (_: RuntimeException) {
+            Toast.makeText(this, R.string.pinning_unavailable, Toast.LENGTH_LONG).show()
+        }
+    }
+
     private fun systemPage(): View {
         systemBusy = Bar(this, look)
         systemState = look.text()
+        restart = look.button(R.string.restart) { askPower(restart = true) }
         power = look.button()
         refreshValue = look.text(13f, look.soft)
         aotSummary = look.text(13f, look.soft)
@@ -295,7 +358,16 @@ class SettingsActivity : Activity() {
         return page(Page.SYSTEM, systemBusy) {
             heading(R.string.channel, first = true)
             addView(systemState, look.full(12))
+            addView(restart, look.own(14))
             addView(power, look.own(14))
+            pin = look.button()
+            pinHint = look.text(13f, look.soft)
+            addView(pin, look.own(14))
+            addView(pinHint, look.full(6))
+            heading(R.string.network_default)
+            networkStatus = look.text()
+            addView(networkStatus, look.full(12))
+            addView(look.button(R.string.network_manage) { openNetwork() }, look.own(12))
             graphics = look.column().apply {
                 heading(R.string.settings_graphics)
                 toggle(R.string.gpu, R.string.gpu_about, session.windows.gpu) { session.windows.gpu = it }
@@ -313,6 +385,46 @@ class SettingsActivity : Activity() {
             addView(aotButton, look.own(10))
             toggle(R.string.verbose_log, R.string.verbose_log_about, session.windows.verboseLog) { session.windows.verboseLog = it }
         }
+    }
+
+    private fun showNetwork() {
+        val n = network ?: return
+        if (n.current != null && n.kind == "none") return
+        val transport = getString(when (n.kind) {
+            "wifi" -> R.string.network_wifi
+            "cell" -> R.string.network_cell
+            "eth" -> R.string.network_eth
+            "other" -> R.string.network_other
+            else -> R.string.network_none
+        })
+        val details = buildList {
+            add(transport)
+            if (n.vpn) add("VPN")
+            if (n.metered) add(getString(R.string.network_metered))
+            if (n.privateDns) add(getString(R.string.network_private_dns))
+        }.joinToString(" · ")
+        val status = when {
+            n.blocked -> R.string.network_blocked
+            n.portal -> R.string.network_sign_in
+            n.validated -> R.string.network_online
+            else -> R.string.network_unknown
+        }
+        networkStatus.text = if (n.current == null) details else "$details\n" + getString(status)
+    }
+
+    private fun openNetwork() {
+        if (settingsBarred()) return
+        for (action in listOf(Settings.Panel.ACTION_INTERNET_CONNECTIVITY, Settings.Panel.ACTION_WIFI, Settings.ACTION_WIFI_SETTINGS)) {
+            try {
+                startActivity(Intent(action))
+                return
+            } catch (_: ActivityNotFoundException) {
+                continue
+            } catch (_: SecurityException) {
+                continue
+            }
+        }
+        Toast.makeText(this, R.string.network_unavailable, Toast.LENGTH_LONG).show()
     }
 
     private fun filesPage(): View {
@@ -510,7 +622,9 @@ class SettingsActivity : Activity() {
         systemState.text = says
         systemBusy.showIf(s == Session.State.Starting || s == Session.State.Closing || s is Session.State.Unpacking)
         tell(Page.SYSTEM, says)
+        showPinning()
         val off = s == Session.State.Off || s == Session.State.Limited || s is Session.State.Failed || s is Session.State.Choose
+        restart.showIf(s == Session.State.Running && !session.settingUp)
         power.showIf(s == Session.State.Running || off && !w.lacksPack())
         if (off) {
             power.setText(R.string.turn_on)
@@ -521,7 +635,7 @@ class SettingsActivity : Activity() {
             }
         } else {
             power.setText(R.string.turn_off)
-            power.setOnClickListener { askTurnOff() }
+            power.setOnClickListener { askPower(restart = false) }
         }
         graphics.showIf(w.gpuDriver())
         updateRefreshLabel()
@@ -667,9 +781,20 @@ class SettingsActivity : Activity() {
     /** What it means to stop Windows now. */
     private fun warning() = getString(if (session.settingUp) R.string.image_ask_setting_up else R.string.image_ask_running)
 
-    private fun askTurnOff() = Ask(
-        this, getString(R.string.turn_off_title), getString(if (session.settingUp) R.string.image_ask_setting_up else R.string.settings_turn_off_confirm), R.string.turn_off,
-    ) { session.turnOff() }.show()
+    private fun askPower(restart: Boolean) {
+        val current = session.link ?: return
+        val message = when {
+            restart -> R.string.restart_confirm
+            session.settingUp -> R.string.image_ask_setting_up
+            else -> R.string.settings_turn_off_confirm
+        }
+        Ask(
+            this, getString(if (restart) R.string.restart_title else R.string.turn_off_title),
+            getString(message), if (restart) R.string.restart else R.string.turn_off,
+        ) {
+            if (session.confirmPower(current, restart)) openWindows()
+        }.show()
+    }
 
     private fun askDownload() {
         val w = session.windows
@@ -848,4 +973,14 @@ class SettingsActivity : Activity() {
         /** The number of the question for a file. */
         private const val PACK = 1
     }
+}
+
+/**
+ * Whether Android opens none of its settings now, as the app is pinned; the user is told then. startActivity does not say so: the page
+ * closes itself at once, and a panel, which has a task of its own, does not come at all.
+ */
+internal fun Activity.settingsBarred(): Boolean {
+    if (getSystemService(ActivityManager::class.java).lockTaskModeState != ActivityManager.LOCK_TASK_MODE_PINNED) return false
+    Toast.makeText(this, R.string.pinned_no_settings, Toast.LENGTH_LONG).show()
+    return true
 }

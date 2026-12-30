@@ -3,6 +3,7 @@
 #include "registry_index.hpp"
 
 #include "nt/camera.hpp"
+#include "nt/video.hpp"
 #include "nt/colors.hpp"
 #include "nt/keywatch.hpp"
 #include "nt/nsi.hpp"
@@ -1584,6 +1585,18 @@ NTSTATUS reg_set_value(RegNode& n, const std::u16string& name, u32 type, const u
     return st::SUCCESS;
 }
 
+std::shared_ptr<RegNode> reg_make(const std::u16string& path) {
+    std::shared_ptr<RegNode> n;
+    bool made;
+    for (size_t end = path.find(u'\\', std::size(u"\\REGISTRY\\MACHINE\\") - 1);; end = path.find(u'\\', end + 1)) {
+        if (!nt_success(reg_create(path.substr(0, end), 0, u"", n, made))) return nullptr;
+        if (end == path.npos) return n;
+    }
+}
+void reg_set_text(const std::shared_ptr<RegNode>& n, const std::u16string& name, const std::u16string& text, u32 type) {
+    if (n) reg_set_value(*n, name, type, reinterpret_cast<const u8*>(text.c_str()), text.size() * 2 + 2);
+}
+
 NTSTATUS reg_delete_value(RegNode& n, const std::u16string& name) {
     RegistryWriter lk;
     reg_load(n);
@@ -1844,6 +1857,7 @@ static void mount_all() {
     }
 
     camera_registry();
+    video_registry();
 
     // What the Notepad app of the Store would have registered: "Text Document" in the menu New, and the
     // name of the type.
@@ -2109,7 +2123,7 @@ void registry_init(const std::string& root) {
         std::thread(keep_index).detach();
     }
     sh.lock.unlock();
-    if (first) camera_registry();  // what is as it has to be stays as it is
+    if (first) camera_registry(), video_registry();  // what is as it has to be stays as it is
     if (first) count_triggers(u"SensorService");
     if (first) colors_tell();
     g_set_up = cfg + "POCKETNT.SETUP";
