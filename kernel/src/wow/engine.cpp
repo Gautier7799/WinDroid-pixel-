@@ -88,32 +88,12 @@ struct Memory final : jit::UserCallbacks {
 
     std::optional<u32> MemoryReadCode(u32 at) override;
     bool LookupAotBlock(u64 location, jit::AotBlockView& out) override;
-    // Allow Dynarmic's A32ConstantMemoryReads pass to fold immutable .text literal pools and branch veneers
-    // during IR generation; runtime code still uses fastmem exclusively and faults via fault().
-    bool IsReadOnlyMemory(u32 at) override { return aot_is_ro_exec(at, 8) && AddressSpace::get().readable(at, 8); }
+    // Translated code reads and writes memory itself, and is left if that faults (fault()).
     [[noreturn]] static void never() { fatal("[wow64] translated code asks for a memory access"); }
-    u8 MemoryRead8(u32 at) override {
-        if (!IsReadOnlyMemory(at)) never();
-        return *gp<const u8>(at);
-    }
-    u16 MemoryRead16(u32 at) override {
-        if (!IsReadOnlyMemory(at)) never();
-        u16 v = 0;
-        std::memcpy(&v, gp<const void>(at), 2);
-        return v;
-    }
-    u32 MemoryRead32(u32 at) override {
-        if (!IsReadOnlyMemory(at)) never();
-        u32 v = 0;
-        std::memcpy(&v, gp<const void>(at), 4);
-        return v;
-    }
-    u64 MemoryRead64(u32 at) override {
-        if (!IsReadOnlyMemory(at)) never();
-        u64 v = 0;
-        std::memcpy(&v, gp<const void>(at), 8);
-        return v;
-    }
+    u8 MemoryRead8(u32) override { never(); }
+    u16 MemoryRead16(u32) override { never(); }
+    u32 MemoryRead32(u32) override { never(); }
+    u64 MemoryRead64(u32) override { never(); }
     void MemoryWrite8(u32, u8) override { never(); }
     void MemoryWrite16(u32, u16) override { never(); }
     void MemoryWrite32(u32, u32) override { never(); }
@@ -291,8 +271,9 @@ bool Memory::LookupAotBlock(u64 location, jit::AotBlockView& out) {
     const u32 first_page = pc >> 12;
     const u32 last_page = (pc + std::max<u32>(out.guest_size, 1) - 1) >> 12;
     for (u32 pg = first_page; pg <= last_page; ++pg)
-        g_code_pages[pg >> 6].fetch_or(1ull << (pg & 63), std::memory_order_relaxed);
-    return true;
+        g_code_pages[pg >> 6].fetch_or(1ull << (pg & 63));
+    // Whoever changed the code before these marks did not see that this translator is about to have it.
+    return !aot_code_changed(pc, out.guest_size);
 }
 
 void Memory::ExceptionRaised(u32 pc, jit::Exception e) {

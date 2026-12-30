@@ -42,7 +42,7 @@ namespace pn::wow {
 namespace {
 
 constexpr char kAotMagic[8] = {'P', 'N', 'T', 'A', 'O', 'T', '0', '2'};
-constexpr u32 kAotVersion = 2;
+constexpr u32 kAotVersion = 3;  // 3: no block holds values that were read out of .text
 constexpr u32 kAotFlagPrecompileComplete = 1u << 0;  // written by offline --aot (distinguishes full precompile from partial runtime cache)
 constexpr size_t kMaxAotFileBytes = 1024u << 20;      // 1 GiB sanity cap per module file (fits large ARM32 DLLs such as venetium_engine.dll, < 4 GiB u32 offset)
 constexpr size_t kMaxModuleCodeBytes = 512u << 20;    // max raw ARM64 code bytes per module
@@ -756,16 +756,13 @@ void aot_invalidate_range(u64 start, u64 size) {
             if (s < e) m->mark_dirty(s, e);
         }
     }
+    std::atomic_thread_fence(std::memory_order_seq_cst);  // see aot_code_changed()
 }
 
-bool aot_is_ro_exec(u32 addr, u32 size) {
-    if (!size) return false;
-    const AotModule* m = g_page_mod[addr >> 16].load(std::memory_order_acquire);
-    if (!m || m->any_dirty.load(std::memory_order_relaxed)) return false;
-    const u64 end = u64{addr} + size;
-    for (const auto& r : m->exec_ranges)
-        if (addr >= r.start && end <= r.end) return true;
-    return false;
+bool aot_code_changed(u32 pc, u32 size) {
+    std::atomic_thread_fence(std::memory_order_seq_cst);
+    const AotModule* m = g_page_mod[pc >> 16].load(std::memory_order_acquire);
+    return !m || m->is_range_dirty(pc, size);
 }
 
 bool aot_lookup_block(u64 location, Dynarmic::A32::AotBlockView& out) {
@@ -869,37 +866,10 @@ struct OfflineMemory final : Dynarmic::A32::UserCallbacks {
         }
         return std::nullopt;
     }
-    bool in_ro_exec(u32 at, u32 width) const {
-        if (!ranges || !img_bytes || at < img_base) return false;
-        const u32 rva = at - img_base;
-        if (u64{rva} + width > img_size) return false;
-        for (const auto& r : *ranges)
-            if (at >= r.start && u64{at} + width <= r.end) return true;
-        return false;
-    }
-    bool IsReadOnlyMemory(u32 at) override { return in_ro_exec(at, 8); }
-    u8 MemoryRead8(u32 at) override {
-        if (!in_ro_exec(at, 1)) return 0;
-        return img_bytes[at - img_base];
-    }
-    u16 MemoryRead16(u32 at) override {
-        if (!in_ro_exec(at, 2)) return 0;
-        u16 v = 0;
-        std::memcpy(&v, img_bytes + (at - img_base), 2);
-        return v;
-    }
-    u32 MemoryRead32(u32 at) override {
-        if (!in_ro_exec(at, 4)) return 0;
-        u32 v = 0;
-        std::memcpy(&v, img_bytes + (at - img_base), 4);
-        return v;
-    }
-    u64 MemoryRead64(u32 at) override {
-        if (!in_ro_exec(at, 8)) return 0;
-        u64 v = 0;
-        std::memcpy(&v, img_bytes + (at - img_base), 8);
-        return v;
-    }
+    u8 MemoryRead8(u32) override { return 0; }
+    u16 MemoryRead16(u32) override { return 0; }
+    u32 MemoryRead32(u32) override { return 0; }
+    u64 MemoryRead64(u32) override { return 0; }
     void MemoryWrite8(u32, u8) override {}
     void MemoryWrite16(u32, u16) override {}
     void MemoryWrite32(u32, u32) override {}
@@ -1211,8 +1181,10 @@ int aot_precompile_cli(const std::string& root, const std::string& target) {
     const u64 abi_hash = Dynarmic::A32::Jit::ComputeAotAbiHash(base_cfg);
     aot_set_abi_hash(abi_hash);
 
-    // Clean up any leftover temp files (new.*) from a previously interrupted or skipped --aot run.
-    if (DIR* d = opendir(aot_dir_path.c_str())) {
+    const bool force = (target == "force");
+    const bool background = (target == "bg");
+    // What an --aot that was stopped has left (new.*). Not while Windows runs: its programs save their code in such files too.
+    if (DIR* d = background ? nullptr : opendir(aot_dir_path.c_str())) {
         while (dirent* e = readdir(d)) {
             if (std::strncmp(e->d_name, "new.", 4) == 0) {
                 unlink((aot_dir_path + "/" + e->d_name).c_str());
@@ -1243,19 +1215,18 @@ int aot_precompile_cli(const std::string& root, const std::string& target) {
         if (pruned > 0) std::fprintf(stderr, "[aot] pruned %zu stale-ABI .aot file(s)\n", pruned);
     };
 
-    const bool force = (target == "force");
-    const bool background = (target == "bg");
     if (background) {
         if (nice(10) < 0) {}
     }
     size_t skipped = 0;
     std::vector<std::u16string> todo;
+    // -1 for Data/PROGRAMS: the packages in its WINDOWSAPPS lie one directory deeper than the others there.
     if (target == "all" || force || background) {
         collect_arm32_recursive(root + "/Windows/SysArm32", root, 0, abi_hash, force, skipped, todo);
         if (access((root + "/Data/PROGRAMS").c_str(), F_OK) == 0) {
-            collect_arm32_recursive(root + "/Data/PROGRAMS", root, 0, abi_hash, force, skipped, todo);
+            collect_arm32_recursive(root + "/Data/PROGRAMS", root, -1, abi_hash, force, skipped, todo);
         } else {
-            collect_arm32_recursive(root + "/Data/Programs", root, 0, abi_hash, force, skipped, todo);
+            collect_arm32_recursive(root + "/Data/Programs", root, -1, abi_hash, force, skipped, todo);
         }
         collect_arm32_recursive(root + "/Programs", root, 0, abi_hash, force, skipped, todo);
         collect_arm32_recursive(root + "/WPSystem", root, 0, abi_hash, force, skipped, todo);
@@ -1275,9 +1246,9 @@ int aot_precompile_cli(const std::string& root, const std::string& target) {
             if (nt_success(resolve_nt_path(t, rp)) && rp.exists) todo.push_back(t);
         }
         if (access((root + "/Data/PROGRAMS").c_str(), F_OK) == 0) {
-            collect_arm32_recursive(root + "/Data/PROGRAMS", root, 0, abi_hash, false, skipped, todo);
+            collect_arm32_recursive(root + "/Data/PROGRAMS", root, -1, abi_hash, false, skipped, todo);
         } else {
-            collect_arm32_recursive(root + "/Data/Programs", root, 0, abi_hash, false, skipped, todo);
+            collect_arm32_recursive(root + "/Data/Programs", root, -1, abi_hash, false, skipped, todo);
         }
         collect_arm32_recursive(root + "/Programs", root, 0, abi_hash, false, skipped, todo);
         collect_arm32_recursive(root + "/WPSystem", root, 0, abi_hash, false, skipped, todo);

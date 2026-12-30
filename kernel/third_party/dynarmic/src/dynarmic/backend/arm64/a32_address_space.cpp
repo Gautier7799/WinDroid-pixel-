@@ -735,55 +735,13 @@ CodePtr A32AddressSpace::TryLoadAotBlock(IR::LocationDescriptor descriptor) {
     if (view.location != descriptor.Value() || !view.code || view.code_size < 4 || (view.code_size & 3) != 0) {
         return nullptr;
     }
-    // Ensure enough contiguous cache room for a small batch so ClearCache() never runs mid-batch.
-    constexpr size_t kMaxBatchBlocks = 24;
-    constexpr size_t kMaxBatchBytes = 16u << 10;
-    if (GetRemainingSize() < view.code_size + kMaxBatchBytes + (1u << 20)) {
+    if (GetRemainingSize() < view.code_size + (1u << 20)) {
         ClearCache();
     }
     UnprotectCodeMemory();
-    code.align(8);
-    u32* const flush_begin = code.xptr<u32*>();
     CodePtr entry_ptr = InsertAotBlockUnlocked(view);
     if (entry_ptr) {
-        // Eagerly hydrate direct branch targets of this block in the same Unprotect/icache-flush window
-        // so hot function edges are already directly linked (B target) before execution resumes.
-        std::array<u64, 32> queue{};
-        size_t q_head = 0, q_tail = 0;
-        auto push_links = [&](const A32::AotBlockView& v) {
-            for (u32 i = 0; i < v.link_count && q_tail < queue.size(); ++i) {
-                const u64 t = v.links[i].target;
-                if (t != ~u64{0} && Get(IR::LocationDescriptor{t}) == nullptr) {
-                    queue[q_tail++] = t;
-                }
-            }
-        };
-        push_links(view);
-        size_t batch_blocks = 1;
-        size_t batch_bytes = view.code_size;
-        while (q_head < q_tail && batch_blocks < kMaxBatchBlocks && batch_bytes < kMaxBatchBytes) {
-            const u64 next_loc = queue[q_head++];
-            if (Get(IR::LocationDescriptor{next_loc}) != nullptr) {
-                continue;
-            }
-            A32::AotBlockView next_view{};
-            if (!conf.callbacks->LookupAotBlock(next_loc, next_view)) {
-                continue;
-            }
-            if (next_view.location != next_loc || !next_view.code || next_view.code_size < 4 ||
-                (next_view.code_size & 3) != 0 || batch_bytes + next_view.code_size > kMaxBatchBytes) {
-                continue;
-            }
-            if (InsertAotBlockUnlocked(next_view)) {
-                ++batch_blocks;
-                batch_bytes += next_view.code_size;
-                push_links(next_view);
-            }
-        }
-        const size_t flush_bytes = reinterpret_cast<std::byte*>(code.xptr<u32*>()) - reinterpret_cast<std::byte*>(flush_begin);
-        if (flush_bytes > 0) {
-            mem.invalidate(flush_begin, flush_bytes);
-        }
+        mem.invalidate(reinterpret_cast<u32*>(entry_ptr), view.code_size);
     }
     ProtectCodeMemory();
     return entry_ptr;
