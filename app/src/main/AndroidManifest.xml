@@ -21,11 +21,16 @@
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <!-- Asked for when a Windows program first wants the camera. -->
     <uses-permission android:name="android.permission.CAMERA" />
+    <!-- Asked for when a Windows program first records, as Camera does with a video. -->
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <!-- The phone's motor, for Windows and its programs. -->
+    <uses-permission android:name="android.permission.VIBRATE" />
     <!-- In-app self-update opens the downloaded APK in Android's package installer. -->
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
     <uses-feature android:name="android.hardware.camera.any" android:required="false" />
     <uses-feature android:name="android.hardware.camera" android:required="false" />
     <uses-feature android:name="android.hardware.camera.autofocus" android:required="false" />
+    <uses-feature android:name="android.hardware.microphone" android:required="false" />
 
     <application
         android:allowBackup="false"

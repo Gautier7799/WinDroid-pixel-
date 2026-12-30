@@ -180,6 +180,7 @@ class AppUpdater private constructor(private val app: Context) {
     private fun openInstaller(activity: Activity, ready: State.Ready) {
         try {
             if (!app.packageManager.canRequestPackageInstalls()) {
+                if (activity.settingsBarred()) return
                 awaitingInstallPermission = true
                 toast(app.getString(R.string.update_toast_allow_installs))
                 activity.startActivity(

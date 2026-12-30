@@ -890,6 +890,7 @@ class Windows(private val context: Context) {
             // budget.cpp keeps all suspended apps & background tasks alive until real RAM pressure hits.
             environment()["POCKETNT_PROCESSES"] = if (limited) "$PROCESSES" else "0"
             environment()["POCKETNT_SUSPENDED"] = "0"
+            if (!Motor.exists(context)) environment()["POCKETNT_MOTOR"] = "0"
             if (limited) environment()["POCKETNT_CANARY"] = spare.mapNotNull(::pidOf).joinToString(",")
             if (verboseLog) environment()["POCKETNT_LOGTIME"] = "1"
         }.start()

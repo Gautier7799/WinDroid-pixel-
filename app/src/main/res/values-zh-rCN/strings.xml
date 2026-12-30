@@ -74,6 +74,9 @@
     <string name="verbose_log_about">输出详细日志（会降低性能，下次启动时生效）</string>
     <string name="turn_off">关机</string>
     <string name="turn_off_title">关闭 Windows？</string>
+    <string name="restart">重启</string>
+    <string name="restart_title">重启 Windows？</string>
+    <string name="restart_confirm">请先保存工作。Windows 将关机后重新启动，这可能需要一点时间。</string>
     <string name="turn_on">启动 Windows</string>
     <string name="off">Windows 已关机</string>
     <string name="off_hint">文件和设置都已保存。</string>
@@ -103,6 +106,8 @@
     <string name="limit_despite_how">Windows 会自己控制进程数：后台的应用会更早被关闭，打开的应用多了以后，有的可能打不开。</string>
     <string name="camera_blocked">没有相机权限</string>
     <string name="camera_blocked_how">相机权限被拒绝过两次，Android 不会再询问。要在 Windows 里使用相机，请在接下来的页面打开“权限”并允许使用相机，然后回来重试。</string>
+    <string name="microphone_blocked">没有麦克风权限</string>
+    <string name="microphone_blocked_how">麦克风权限被拒绝过两次，Android 不会再询问。在 Windows 里录的视频和录音都没有声音。要录下声音，请在接下来的页面打开“权限”并允许使用麦克风，然后回来重试。</string>
     <string name="camera_blocked_open">打开设置</string>
     <string name="wifi_title">Wi-Fi 网络的名称</string>
     <string name="wifi_why">Android 只把 Wi-Fi 名称交给有“精确位置”权限的应用。允许后，Windows 会显示当前网络和附近网络的名称。本应用不把这个权限用于别的用途，也不会把热点的地址交给 Windows。\n\n不允许也能正常上网，只是网络名称显示为“Wi-Fi”。</string>
@@ -114,16 +119,35 @@
     <string name="closing_hint">正在保存数据，最多需要 40&#160;秒。</string>
     <string name="closing_then">正在保存数据，最多 40&#160;秒，然后开始更新镜像。</string>
     <string name="sound_later">Windows 的应用已装好。下次启动 Windows 后才有声音。</string>
-    <string name="sound_android_is_silent">Android 的媒体音量为 0，听不到 Windows 的声音</string>
     <string name="sound_another_app_plays">其他应用或通话正在使用声音</string>
     <string name="sound_no_stream">Android 没有提供声音输出</string>
 
     <!-- Settings & Menu -->
     <string name="menu">菜单</string>
     <string name="settings_version">WinDroid %1$s</string>
+    <string name="network_default">Android 网络连接</string>
+    <string name="network_manage">管理网络</string>
+    <string name="network_wifi">Wi-Fi</string>
+    <string name="network_cell">移动数据</string>
+    <string name="network_eth">以太网</string>
+    <string name="network_other">其他网络</string>
+    <string name="network_none">无默认网络</string>
+    <string name="network_metered">按流量计费</string>
+    <string name="network_private_dns">私人 DNS</string>
+    <string name="network_blocked">Android 已限制 WinDroid 访问网络。</string>
+    <string name="network_sign_in">登录此网络后才能上网。</string>
+    <string name="network_online">Android 已确认可以上网。</string>
+    <string name="network_unknown">Android 尚未确认能否上网。</string>
+    <string name="network_unavailable">无法打开 Android 网络设置。</string>
     <string name="settings_title">设置</string>
     <string name="settings_line">%1$s：%2$s</string>
     <string name="settings_system">系统</string>
+    <string name="pin_screen">固定 WinDroid</string>
+    <string name="unpin_screen">解除固定</string>
+    <string name="pin_hint">防止误滑回 Android 桌面。请在系统提示中确认。要解除固定，请回到设置 → 系统。</string>
+    <string name="pinned_hint">WinDroid 已固定。也可以用 Android 系统手势解除固定。系统可能会要求你解锁手机。</string>
+    <string name="pinned_no_settings">请先解除固定：WinDroid 固定时，Android 不会打开系统设置。</string>
+    <string name="pinning_unavailable">Android 无法更改屏幕固定状态。</string>
     <string name="settings_graphics">图形</string>
     <string name="switch_on">开</string>
     <string name="switch_off">关</string>

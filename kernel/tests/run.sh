@@ -16,7 +16,7 @@ OUT="$HERE/../../work/build/tests/$(basename "$DIR")/out"  # one for each direct
 accept=0
 [ "${1:-}" = --accept ] && accept=1 && shift
 names=("$@")
-[ $# -gt 0 ] || names=(boot app forward trap poplist keyed stack view wait port promise views remote window messages queue touch readers buttons sinks fingers net socks stranger wfp phone nlm wifi devquery devices devrace camera consent sound console security acting rights programs loglimit outside trace disk cpu crypt saved position path setting token hive keys regnotify oplock states quirk protect jit transaction link names apps full journal index regrace cells job budget com critical ends leave killed dwm shared m4 quota torn gpu chain cmd32 saved32 io32 trap32 fault32 code32 cache32 threads32 port32 promise32 views32 window32 net32 socks32 crypt32 float32 vector32 crc32 sweep forward32 camera32 tls https https32 arch)
+[ $# -gt 0 ] || names=(boot app forward trap poplist keyed stack view wait port promise views remote window refresh messages queue touch readers buttons sinks fingers net socks stranger wfp phone nlm wifi devquery devices devrace camera consent sound console security acting rights programs loglimit outside trace disk cpu crypt saved position path setting token hive keys regnotify oplock states quirk protect jit transaction link names apps full journal index regrace cells job budget com critical ends leave killed dwm shared m4 quota torn gpu chain cmd32 saved32 io32 trap32 fault32 code32 cache32 threads32 port32 promise32 views32 window32 net32 socks32 crypt32 float32 vector32 crc32 sweep forward32 camera32 tls https https32 arch)
 journal="$DIR/$WINROOT/Windows/System32/config/POCKETNT.JOURNAL"
 mkdir -p "$OUT" "$WANT"
 
@@ -66,17 +66,19 @@ https() {
     "$VM" log | grep -aE '\[exception\] access violation|lsass.exe has ended' | sed -E 's/^<[0-9]+> ([0-9.]+ )?//' | sort | uniq -c
 }
 # Windows' audio service, its engine and our endpoint play for a 64-bit and a 32-bit program, and what reaches the loudspeaker
-# is each frame that they sent. The device comes only when the image's apps are installed.
+# is each frame that they sent. The other way round what the microphone hears reaches a program that records. The devices come
+# only when the image's apps are installed.
 sound() {
     local sys="$DIR/$WINROOT/Windows/System32" mark="$DIR/$WINROOT/Windows/System32/config/POCKETNT.APPS"
     on_device "[ -f $sys/pntspeaker.dll ]" || { echo "skipped: no pntspeaker.dll in System32 (driver/speaker/build.sh)"; return; }
+    on_device "[ -f $sys/pntmic.dll ]" || { echo "skipped: no pntmic.dll in System32 (driver/microphone/build.sh)"; return; }
     # With the mark, the kernel sets the audio services to start by themselves. So the registry is put back in the end.
     on_device "rm -f $DIR/played.raw $DIR/apps.made; [ -f $mark ] || { : > $mark; : > $DIR/apps.made; cp $journal $DIR/journal.sound; }"
     # Once more if pacmanserver ends the start, as start_phone does it.
     local out
     for out in "$OUT/sound.first.log" "$OUT/sound.second.log" ""; do
-        VARS="POCKETNT_SOUND=$DIR/played.raw POCKETNT_SCREEN_SIZE=1440x2560" run 90 --system --boot 'C:\Windows\System32\cmd.exe' /c \
-            'C:\t\speaker.exe & C:\t\play.exe & C:\t\play32.exe & C:\t\volume.exe' > "$OUT/sound.raw"
+        VARS="POCKETNT_SOUND=$DIR/played.raw POCKETNT_MICROPHONE=steps POCKETNT_SCREEN_SIZE=1440x2560" run 90 --system --boot 'C:\Windows\System32\cmd.exe' /c \
+            'C:\t\speaker.exe & C:\t\play.exe & C:\t\play32.exe & C:\t\volume.exe & C:\t\record.exe & C:\t\record32.exe' > "$OUT/sound.raw"
         [ -n "$out" ] && grep -q '^\[exit 4\]' "$OUT/sound.raw" || break
         "$VM" log > "$out"
         LC_ALL=C grep -aq 'START AGAIN: .* 0xc0000409 .*WPTCBCritical' "$out" || break
@@ -207,6 +209,20 @@ app() {
         grep -a \"<\$one>.*by signal\" k.log | sed 's/<[0-9]*> //'
         kill -KILL \$host; sleep 2; echo \"left without the host: \$(ours | wc -l)\""
 }
+# What the device answers; and what a display is told that sits where the app does, on the session's socket.
+haptics() {
+    local name port
+    name="pnt-haptics-$(basename "$DIR")"
+    run 20 'C:\t\haptics.exe'
+    echo '--- from a 32-bit program, after two values were changed'; run 20 --system 'C:\t\haptics.exe' set; run 20 'C:\t\haptics32.exe'
+    echo '--- without a motor'; VARS="POCKETNT_MOTOR=0" run 20 'C:\t\haptics.exe' | head -2
+    echo '--- told'
+    port=$(adb -s "$SERIAL" forward tcp:0 "localabstract:$name")
+    on_device "cd $DIR; rm -f k.log; POCKETNT_SCREEN_SIZE=1440x2560 timeout -s KILL 50 ./pocketnt --root $WINROOT --log k.log -v --no-console --session $name > /dev/null 2>&1 < /dev/null" &
+    python3 -I "$HERE/haptics.py" "$port"
+    wait $!
+    adb -s "$SERIAL" forward --remove "tcp:$port"
+}
 # Starts the phone, and once more in the one case in which the app would do so, too: these tests end their sessions by force,
 # and if pacmanserver.dll was just writing an app into the database of tiles, it ends the next start by an error of its own
 # (docs/research/02-kernel.md, section 5). The log of any start that ended so is kept.
@@ -233,6 +249,12 @@ one() {
                        /^--- [0-9]+ running/ {$2 -= chance} {print}' ;;
         # A new process has the system's search path in front of the user's, also the first after a start.
         path) run 20 --system 'C:\Windows\System32\cmd.exe' /c 'echo %PATH%' ;;
+        # The display's refresh rate: 60 if nothing is said, 90 and 120, and 60 again for what is no rate from 30 to 240.
+        refresh) run 20 'C:\t\refresh.exe'
+                 for hz in 90 120 20 999 abc 120abc; do
+                     echo "--- $hz"
+                     VARS="POCKETNT_REFRESH_RATE=$hz" run 20 'C:\t\refresh.exe'
+                 done ;;
         hive) for which in "" again 3 4 5; do run 20 'C:\t\hive.exe' $which; done ;;
         # In three sessions, one after the other: what a new process has from the index is what the whole journal says.
         index) for n in 1 2 3; do
@@ -299,9 +321,16 @@ one() {
         nlm) local in="$DIR/$WINROOT/t/nlm.in"
              on_device ": > $in"
              VARS="POCKETNT_SCREEN_SIZE=1440x2560 POCKETNT_INPUT=$in" run 90 --system --boot 'C:\t\nlm.exe' ;;
+        # Without Wi-Fi, here and in devices: on a drive with its services the two network adapters would be among what is counted.
+        devquery) VARS="POCKETNT_WIFI=0" run 30 'C:\t\devquery.exe' ;;
         wifi) local in="$DIR/$WINROOT/t/wifi.in"
               on_device ": > $in"
               VARS="POCKETNT_WIFI=1 POCKETNT_SCREEN_SIZE=1440x2560 POCKETNT_INPUT=$in" run 30 --system 'C:\t\wifi.exe' ;;
+        # Under the name of the settings, for they must be in front.
+        join) local t="$DIR/$WINROOT/t"
+              on_device ": > $t/wifi.in; cp $t/join.exe $t/SystemSettings.Phone.exe"
+              VARS="POCKETNT_WIFI=1 POCKETNT_SCREEN_SIZE=1440x2560 POCKETNT_INPUT=$t/wifi.in" run 60 --system 'C:\t\SystemSettings.Phone.exe'
+              on_device "rm -f $t/SystemSettings.Phone.exe; echo \"the app was asked for the list \$(grep -c \"Android's panel\" $DIR/k.log) times, and \$(grep -c 'three within a minute' $DIR/k.log) times it was not\"" ;;
         phone) local in="$DIR/$WINROOT/t/phone.in"
                on_device ": > $in"
                VARS="POCKETNT_SCREEN_SIZE=1440x2560 POCKETNT_INPUT=$in POCKETNT_ZONE_LATE=300" run 60 --system --boot 'C:\t\phone.exe'
@@ -321,7 +350,7 @@ one() {
         outside) outside ;;
         sweep) sweep ;;
         devrace) run 60 --system 'C:\t\devrace.exe' ;;
-        devices) run 60 --system 'C:\t\devices.exe'; echo '--- as the user'; run 20 'C:\t\devices.exe' ;;
+        devices) export VARS="POCKETNT_WIFI=0"; run 60 --system 'C:\t\devices.exe'; echo '--- as the user'; run 20 'C:\t\devices.exe'; unset VARS ;;
         # Cameras without a camera: pictures; the user says no, each time; and nobody has said anything until the file does.
         camera) run 20 --system 'C:\t\camera.exe' used
                 VARS="POCKETNT_CAMERA=pattern" run 60 'C:\t\camera.exe'
@@ -333,6 +362,7 @@ one() {
         camera32) VARS="POCKETNT_CAMERA=pattern" run 30 'C:\t\camera32.exe' ;;
         consent) VARS="POCKETNT_CAMERA=pattern" run 30 'C:\t\consent.exe' ;;
         sound) sound ;;
+        haptics) haptics ;;
         states) run 20 --system 'C:\t\states.exe'; run 20 --system 'C:\t\states.exe' after ;;
         token) run 30 'C:\t\token.exe'; run 30 --system 'C:\t\token.exe' raise ;;
         ends) run 60 'C:\t\ends.exe' 6 ;;
@@ -383,6 +413,9 @@ one() {
                 "$VM" log | grep -a BUDGET | sed -E 's/^<[0-9]+> ([0-9.]+ )?//; s/ for [0-9]+ s/ for * s/'
                 VARS="POCKETNT_PROCESSES=0 POCKETNT_SUSPENDED=2" run 60 'C:\t\budget.exe' keep
                 "$VM" log | grep -aE 'BUDGET|SUSPENDED' | sed -E 's/^<[0-9]+> ([0-9.]+ )?//; s/ for [0-9]+ s/ for * s/'
+                VARS="POCKETNT_PROCESSES=0 POCKETNT_MEMINFO=$DIR/$WINROOT/t/meminfo.txt" run 60 'C:\t\budget.exe' memory
+                "$VM" log | grep -aE 'BUDGET|MEMORY' | sed -E 's/^<[0-9]+> ([0-9.]+ )?//; s/ for [0-9]+ s/ for * s/'
+                on_device "rm -f $DIR/$WINROOT/t/meminfo.txt"
                 for what in front wait; do
                     VARS="POCKETNT_PROCESSES=8" run 60 'C:\t\budget.exe' $what
                     "$VM" log | grep -a BUDGET | sed -E 's/^<[0-9]+> ([0-9.]+ )?//; s/ for [0-9]+ s/ for * s/'
