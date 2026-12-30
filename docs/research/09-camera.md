@@ -288,7 +288,12 @@ that Windows loads only at that moment, and the library was not there.
   do not begin with 0, so services.exe seems to stop at the first number that is missing. [the list is measured, the reason inferred]
 - Now the kernel gives SensorService's triggers the numbers from 0 on before Windows starts (`count_triggers`, `src/registry.cpp`), also
   on a drive that is installed already. The service starts, and the access violation is gone, with BAADF00D, too. [measured]
-- **Still so**: bssvc, bthserv, EFS, lfsvc, NetSetupSvc, SEMgrSvc and wehsvc have the same gap (bthserv and NetSetupSvc are disabled
+- The same is done for EFS (Action Center asks it each time it opens or closes) and for bssvc, the service for the notifications and
+  background tasks of Windows Phone 8 apps. Its client, BNSClient.dll, got 800706D9 (no such interface) before. Now the service starts
+  when it is asked and answers after 80 ms; it does not start by itself, and there is no process more. [measured on the VM] An
+  app that asks it for the phone's id gets an error all the same: the id would come from the firmware's variable `DeviceID`. This
+  kernel leaves that out on purpose, because content protection in mf.dll asks for the same id. [from names and import tables]
+- **Still so**: bthserv, lfsvc, NetSetupSvc, SEMgrSvc and wehsvc have the same gap (bthserv and NetSetupSvc are disabled
   anyway). Nobody has tried what happens when the others start, so they are left alone. The image builder still makes the gap.
 
 So that the next log says more: the lines about an exception name the library and the callers now, and the last four are written once more

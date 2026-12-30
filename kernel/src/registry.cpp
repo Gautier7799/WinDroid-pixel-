@@ -2084,6 +2084,7 @@ static void check_index() {
 // EFS, a service in lsass.exe, is another. Whoever asks whether the lock screen wants a PIN (DeviceLockIsPinRequired), as the
 // Action Center does each time it opens or closes, asks it by RPC, and feclient.dll tried three times, 900 ms in all, in the
 // window manager's own thread.
+// And bssvc, the notifications and background tasks of Windows Phone 8 apps: BNSClient.dll got 800706D9, "no such interface".
 static void count_triggers(const std::u16string& service) {
     std::shared_ptr<RegNode> info;
     if (!nt_success(reg_open(u"\\REGISTRY\\MACHINE\\SYSTEM\\CurrentControlSet\\Services\\" + service + u"\\TriggerInfo", false, info))) return;
