@@ -271,7 +271,7 @@ static bool find_entry(const std::string& dir, const std::string& comp, std::str
 }
 
 static bool device_name(const std::u16string& name, std::u16string& dev) {
-    static const char16_t* devs[] = {u"NUL", u"CON", u"CONIN$", u"CONOUT$", u"CONERR$", u"Nsi", u"MountPointManager", u"PntSpeaker", u"PntMicrophone", u"PntCamera", u"PntAndroid",
+    static const char16_t* devs[] = {u"NUL", u"CON", u"CONIN$", u"CONOUT$", u"CONERR$", u"Nsi", u"MountPointManager", u"PntSpeaker", u"PntMicrophone", u"PntCamera", u"PntVideo", u"PntAndroid",
                                      u"SecMgr", u"WFPDev", u"WfpAle", u"NXTIPSECDevice", u"IPSECDOSPDevice", u"WMIDataDevice", u"NDIS"};
     for (auto* d : devs) {
         if (ieq(name, d)) {

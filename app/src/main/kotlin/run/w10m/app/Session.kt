@@ -65,6 +65,7 @@ class Session private constructor(private val context: Context) : Link.Listener 
     @Volatile private var visible = false
     val camera = Camera(context)
     val microphone = Microphone(context)
+    private val films = Films()
     val wifi = Wifi(context)
     private val motor = Motor(context)
     private var process: Process? = null
@@ -551,6 +552,8 @@ class Session private constructor(private val context: Context) : Link.Listener 
 
     override fun onMicrophone(line: String, memory: java.io.FileDescriptor?) = microphone.take(line, memory)
 
+    override fun onFilms(memory: java.io.FileDescriptor?) = films.take(memory)
+
     override fun onWifi(line: String) = wifi.take(line)
 
     override fun onMotor(line: String) = motor.take(line)
@@ -567,6 +570,7 @@ class Session private constructor(private val context: Context) : Link.Listener 
     override fun onGone() {
         camera.gone()
         microphone.gone()
+        films.gone()
         motor.stop()
     }
 

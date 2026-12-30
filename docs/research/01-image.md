@@ -48,7 +48,7 @@ the licence files that Microsoft ships with the apps are kept as they are, ident
 `Programs\CommonFiles\Xaps`. core and full both pass [measured].
 The tool cannot read two hives in an old format (`settings.dat`, `BCD-Template`); `verify` lists them.
 
-**Our own files**: files that do not come from Microsoft are written in `[[ours]]` in the profile. There are 23 of them, and another
+**Our own files**: files that do not come from Microsoft are written in `[[ours]]` in the profile. There are 26 of them, and another
 48 belong to our apps (`own-apps.toml`). 0.7.5 had 22: no 32-bit `pntd3d.dll`. 0.7 had 21: no 32-bit `pntcamera.dll`. 0.6 had 18: no `pntcamera.dll`, `pntspeaker.dll` or `setup.exe`.
 
 | File | Purpose | Run before the build |

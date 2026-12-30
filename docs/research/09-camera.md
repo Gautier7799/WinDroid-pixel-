@@ -342,7 +342,53 @@ inferred] The largest size of 16:9 is Camera's default. Measured, pictures a sec
   Camera would take 1280x720, but its photos in 16:9 would shrink to that, too, as both come from the same list; so they stay.
 - An encoder of our own that uses the phone's would solve it. That is not done.
 
-**The video cannot be watched in Windows' Photos**: "It looks like we don't support this file format". The same is said of an H.264 file made with
-ffmpeg, so it is not the recording. [measured, in the virtual machine] Microsoft's decoder for H.264 is loaded, and the program asks for system
-information class 0x86, which belongs to Microsoft's licence protection and stays "not supported" here. [measured; that this is the reason is
-inferred] So this is left as it is. Movies & TV was not tried. From Android the file can be read and plays.
+Watching the videos in Windows: section 15.
+
+## 15. Videos in Photos, File Explorer and Movies & TV (repaired in 0.7.10)
+
+Photos said "It looks like we don't support this file format" to every video of Camera, and File Explorer had no small pictures for them. The same
+happened with an H.264 file made with ffmpeg, while MPEG-4 part 2 played: so it was not the recording. [measured] Microsoft's decoder for H.264,
+`msmpeg2vdec.dll`, is loaded and then gives nothing to work with (`c00d36b4`), in 64-bit and in 32-bit programs. It asks for system
+information class 0x86, which belongs to Microsoft's licence protection and stays "not supported" here. [measured; that this is the
+reason is inferred] Nothing was done to that decoder. Windows has one of ours beside it, which lets the phone decode.
+
+**The path.** `pntvideo.dll` (`driver/video`, for ARM64 and ARM32) is a transform of Media Foundation in the program's own process: H.264 in, NV12
+out. It gives the pieces to the device `\Device\PntVideo` (`src/nt/video.cpp`), which puts them into shared memory (`driver/common/video.hpp`).
+The app decodes them with MediaCodec (`Films.kt`) and copies the pictures back (`crates/w10m-camera/src/films.rs`). There are 8 seats for films at
+the same time. The memory is given to the app when the first film begins; programs can only read it.
+
+**How Media Foundation finds it.** At its start the kernel writes our class to `Classes\MediaFoundation\Transforms`, and names it for H.264 below
+`Transforms\Preferred`, where Windows has its own. **32-bit programs have a list of their own**, below `Classes\WowAA32Node`; Photos and
+Movies & TV are such programs. The files and entries of Windows' decoder stay as they are.
+
+**Large films without falling behind.** `msvproc.dll` brings each picture to the size of the screen with the processor, in several threads of
+translated ARM32 code, also when the GPU draws. [measured, by sampling the threads of the player] So a Pixel 10 shows 6 to 8 pictures a second of a
+film of 1920x1080 with 30. Media Foundation's answer to that was bad: once more than about a second late, it had the file give nothing but the
+pictures that a film can begin at, reached the end after 4 s, and the picture stood still for the rest. Now our decoder answers `IMFQualityAdvise`
+and looks at the clock itself: it leaps to where the film should be, then makes the pictures half as wide and high (the app does that while it
+copies them), then hands on fewer. Without the GPU it begins so. Who only reads a file (small pictures, a converter) gets every picture in full
+size. Other things that were tried:
+
+- RGB from our decoder instead of NV12 did not make it faster: the time goes into the change of the size, not of the colours. [measured, taken back]
+- Handing on all 30 pictures did not help either, not even with six fast cores and the GPU: 360 of 360 were taken, but the screen
+  changed only 8 to 12 times a second, against 10 to 15 now. [measured, in the virtual machine]
+
+Measured with a film of 12 s, 1920x1080, 30 pictures a second, in Movies & TV; in brackets the pictures that Windows got:
+
+| | Before | Now |
+|---|---|---|
+| Pixel 10, first film after a start | stops after 4 s (32) | to the end (74) |
+| Pixel 10, next film | a pause of 4 to 5 s in the middle (101) | to the end, at most about 1.5 s without a new picture (78) |
+| Pixel 10, the GPU draws apps | too slow, pauses (not counted) | to the end (89) |
+| Virtual machine, 2 cores, first film | stops after 4 s (34) | to the end, one pause of 3 s (46) |
+
+"Before" is a version of our decoder that began with 15 pictures a second and then waited for Windows to ask for fewer. "Now" was counted shortly
+before the last small change; with the final build the film was played to the end once more on the Pixel, without a count. Camera's own recordings have 5 to 10 pictures a second and lose few.
+
+**What was tried.** [measured] In the virtual machine: small pictures in Photos and File Explorer; playing, pausing, jumping and playing again in Photos;
+Camera's look-back; a film with B-frames, one that has to be turned, one whose player was killed in the middle. On a Pixel 10: a recording
+of Camera (1920x1080) from Photos, File Explorer and Camera (there with an earlier build), and the film above. Whether sound and pictures are
+exactly together was not measured. The tests `movie` and `movie32` read a film
+from the beginning, after a jump, with small and with fewer pictures; there the kernel's host only pretends to decode (`POCKETNT_VIDEO=pattern`).
+
+**What is left.** WMV does not play. H.265 was not tried, nor were videos in Edge. A film that the phone cannot decode ends with an error.
