@@ -1046,10 +1046,12 @@ class Windows(private val context: Context) {
     }
 
     /**
-     * Upgrades installed WP 7.0 Silverlight/XNA apps (RuntimeType 2 or 3, ApplicationPlatformVersion 1792 = 0x0700)
+     * Upgrades installed WP 7.0 XAP apps (RuntimeType != 1, ApplicationPlatformVersion 1792 = 0x0700)
      * to WP 7.1 (1793 = 0x0701) and enables Start-tile Fast App Resume in StateRepository-Machine.srd while Windows
      * is stopped.
      * Verified against W10M 10.0.15254:
+     * - pacmanserver.dll!0x18015a010: RuntimeType is 1 = Native, 2 = Silverlight/XAML, 3 = XNA, 4 = Modern Native (WP8).
+     *   1 is what Windows' own programs have. They are in Xap too, with version 1792, so only RuntimeType keeps them out.
      * - execmanserver.dll!0x180085004..0x18008503c: dehydrates/kills TaskHost.exe on Start ONLY when RuntimeType is 2/3
      *   and AppPlatformVersion == 7.0; for 7.1+ it Freezes (0x41) and keeps the app dormant in RAM for Fast App Switching.
      * - pacmanserver.dll!0x18015b390..0x18015b408 & enum table 0x180094710: ActivationPolicy 0=Resume, 1=ResumeSameParams,
@@ -1070,30 +1072,30 @@ class Windows(private val context: Context) {
             SQLiteDatabase.openDatabase(dbFile.path, null, flags).use { db ->
                 val count = db.rawQuery(
                     "SELECT COUNT(*) FROM Xap WHERE ApplicationPlatformVersion = 1792 " +
-                        "AND _XapID IN (SELECT ProductId FROM Task WHERE RuntimeType IN (2, 3))",
+                        "AND _XapID IN (SELECT ProductId FROM Task WHERE RuntimeType != 1)",
                     null,
                 ).use { c -> if (c.moveToFirst()) c.getInt(0) else 0 }
                 if (count > 0) {
                     db.execSQL(
                         "UPDATE Xap SET ApplicationPlatformVersion = 1793 " +
                             "WHERE ApplicationPlatformVersion = 1792 " +
-                            "AND _XapID IN (SELECT ProductId FROM Task WHERE RuntimeType IN (2, 3))",
+                            "AND _XapID IN (SELECT ProductId FROM Task WHERE RuntimeType != 1)",
                     )
-                    Log.i("W10M", "Upgraded $count WP 7.0 XNA/Silverlight app(s) to 7.1 Fast App Switching")
+                    Log.i("W10M", "Upgraded $count WP 7.0 app(s) to 7.1 Fast App Switching")
                 }
                 val policyCount = db.rawQuery(
-                    "SELECT COUNT(*) FROM Task WHERE TaskType = 1 AND RuntimeType IN (2, 3) AND ActivationPolicy = 2",
+                    "SELECT COUNT(*) FROM Task WHERE TaskType = 1 AND RuntimeType != 1 AND ActivationPolicy = 2",
                     null,
                 ).use { c -> if (c.moveToFirst()) c.getInt(0) else 0 }
                 if (policyCount > 0) {
                     db.execSQL(
                         "UPDATE Task SET ActivationPolicy = 0 " +
-                            "WHERE TaskType = 1 AND RuntimeType IN (2, 3) AND ActivationPolicy = 2",
+                            "WHERE TaskType = 1 AND RuntimeType != 1 AND ActivationPolicy = 2",
                     )
                     Log.i("W10M", "Updated ActivationPolicy to Resume (0) for $policyCount WP7/8 task(s)")
                 }
                 val resumeCount = db.rawQuery(
-                    "SELECT COUNT(*) FROM Task WHERE TaskType = 1 AND RuntimeType IN (2, 3) " +
+                    "SELECT COUNT(*) FROM Task WHERE TaskType = 1 AND RuntimeType != 1 " +
                         "AND (BackgroundExecability IS NULL OR BackgroundExecability = '') " +
                         "AND ProductId IN (SELECT _XapID FROM Xap WHERE ApplicationPlatformVersion = 1793)",
                     null,
@@ -1101,7 +1103,7 @@ class Windows(private val context: Context) {
                 if (resumeCount > 0) {
                     db.execSQL(
                         "UPDATE Task SET BackgroundExecability = 'LocationTracking' " +
-                            "WHERE TaskType = 1 AND RuntimeType IN (2, 3) " +
+                            "WHERE TaskType = 1 AND RuntimeType != 1 " +
                             "AND (BackgroundExecability IS NULL OR BackgroundExecability = '') " +
                             "AND ProductId IN (SELECT _XapID FROM Xap WHERE ApplicationPlatformVersion = 1793)",
                     )
