@@ -44,9 +44,10 @@ namespace {
 constexpr char kAotMagic[8] = {'P', 'N', 'T', 'A', 'O', 'T', '0', '2'};
 constexpr u32 kAotVersion = 2;
 constexpr u32 kAotFlagPrecompileComplete = 1u << 0;  // written by offline --aot (distinguishes full precompile from partial runtime cache)
-constexpr size_t kMaxAotFileBytes = 320u << 20;       // 320 MiB sanity cap per module file (mmap'd on demand)
-constexpr size_t kMaxModuleCodeBytes = 256u << 20;    // effectively unlimited ARM64 code per module
-constexpr size_t kMaxModuleBlocks = 2000000;          // effectively unlimited blocks per module
+constexpr size_t kMaxAotFileBytes = 1024u << 20;      // 1 GiB sanity cap per module file (fits large ARM32 DLLs such as venetium_engine.dll, < 4 GiB u32 offset)
+constexpr size_t kMaxModuleCodeBytes = 512u << 20;    // max raw ARM64 code bytes per module
+constexpr size_t kMaxModuleBlocks = 2500000;          // max blocks per module
+constexpr size_t kMaxRewrittenBytes = 4u << 20;        // a larger file is not written again for what a program adds at run time
 constexpr size_t kMaxTrackedModules = 512;
 
 static_assert(sizeof(Dynarmic::A32::AotReloc) == 8);
@@ -127,8 +128,7 @@ struct AotModule {
     }
 };
 
-u64 fnv1a_64(const void* data, size_t len) {
-    u64 h = 14695981039346656037ull;
+u64 fnv1a_64(const void* data, size_t len, u64 h = 14695981039346656037ull) {
     const auto* p = static_cast<const u8*>(data);
     for (size_t i = 0; i < len; ++i) {
         h ^= p[i];
@@ -370,12 +370,19 @@ bool load_aot_blocks_for_merge(const std::string& path, const FileOrigin& expect
     return true;
 }
 
-bool serialize_aot_buffer(const FileOrigin& origin, u64 abi_hash, u32 flags,
-                          std::vector<Dynarmic::A32::AotBlock>& blocks, std::vector<u8>& out) {
+// In pieces: the blocks of a large module are in memory already, a buffer for its whole file would hold them twice.
+bool write_aot_file(int fd, const FileOrigin& origin, u64 abi_hash, u32 flags,
+                    std::vector<Dynarmic::A32::AotBlock>& blocks, size_t& file_bytes) {
     // Sort blocks ascending by location so mmap readers can O(log N) binary-search directly.
     std::sort(blocks.begin(), blocks.end(),
               [](const Dynarmic::A32::AotBlock& a, const Dynarmic::A32::AotBlock& b) { return a.location < b.location; });
 
+    auto record_bytes = [](const Dynarmic::A32::AotBlock& b) {
+        return align8(sizeof(AotRecordHeader) + align8(b.code.size()) +
+                      b.relocs.size() * sizeof(Dynarmic::A32::AotReloc) +
+                      b.links.size() * sizeof(Dynarmic::A32::AotBlockLink) +
+                      b.leaving.size() * sizeof(Dynarmic::A32::AotLeaving));
+    };
     std::vector<size_t> keep;
     keep.reserve(blocks.size());
     size_t code_bytes = 0, records_bytes = 0;
@@ -385,10 +392,7 @@ bool serialize_aot_buffer(const FileOrigin& origin, u64 abi_hash, u32 flags,
         if (b.code.size() < 4 || (b.code.size() & 3u) != 0 || b.code.size() > (256u << 10)) continue;
         if (b.relocs.size() > 65535 || b.links.size() > 65535 || b.leaving.size() > 65535) continue;
         if (!keep.empty() && blocks[keep.back()].location == b.location) continue;
-        const size_t rec_sz = align8(sizeof(AotRecordHeader) + align8(b.code.size()) +
-                                     b.relocs.size() * sizeof(Dynarmic::A32::AotReloc) +
-                                     b.links.size() * sizeof(Dynarmic::A32::AotBlockLink) +
-                                     b.leaving.size() * sizeof(Dynarmic::A32::AotLeaving));
+        const size_t rec_sz = record_bytes(b);
         const size_t next_file_bytes = sizeof(AotFileHeader) + (keep.size() + 1) * sizeof(AotIndexEntry) + records_bytes + rec_sz;
         if (next_file_bytes > kMaxAotFileBytes) break;
         code_bytes += b.code.size();
@@ -400,20 +404,33 @@ bool serialize_aot_buffer(const FileOrigin& origin, u64 abi_hash, u32 flags,
     const u32 count = static_cast<u32>(keep.size());
     const size_t index_bytes = size_t{count} * sizeof(AotIndexEntry);
     const size_t records_start = sizeof(AotFileHeader) + index_bytes;
-    out.assign(records_start + records_bytes, 0);
+    file_bytes = records_start + records_bytes;
 
-    auto* idx = reinterpret_cast<AotIndexEntry*>(out.data() + sizeof(AotFileHeader));
+    constexpr size_t kPiece = 1u << 20;
+    std::vector<u8> out;
+    u64 hash = fnv1a_64(nullptr, 0);
+    auto put = [&](const void* data, size_t len) {
+        const auto* p = static_cast<const u8*>(data);
+        out.insert(out.end(), p, p + len);
+    };
+    auto write_out = [&](size_t from) {
+        if (out.size() < from) return true;
+        hash = fnv1a_64(out.data(), out.size(), hash);
+        const bool ok = write_all(fd, out.data(), out.size());
+        out.clear();
+        return ok;
+    };
+    if (lseek(fd, sizeof(AotFileHeader), SEEK_SET) < 0) return false;
     size_t cursor = records_start;
-    for (u32 i = 0; i < count; ++i) {
-        const auto& b = blocks[keep[i]];
-        const size_t code_padded = align8(b.code.size());
-        const size_t reloc_bytes = b.relocs.size() * sizeof(Dynarmic::A32::AotReloc);
-        const size_t link_bytes = b.links.size() * sizeof(Dynarmic::A32::AotBlockLink);
-        const size_t leave_bytes = b.leaving.size() * sizeof(Dynarmic::A32::AotLeaving);
-        const size_t rec_sz = align8(sizeof(AotRecordHeader) + code_padded + reloc_bytes + link_bytes + leave_bytes);
-
-        idx[i] = {b.location, static_cast<u32>(cursor), static_cast<u32>(rec_sz)};
-
+    for (size_t k : keep) {
+        const AotIndexEntry entry{blocks[k].location, static_cast<u32>(cursor), static_cast<u32>(record_bytes(blocks[k]))};
+        put(&entry, sizeof entry);
+        cursor += entry.record_size;
+        if (!write_out(kPiece)) return false;
+    }
+    for (size_t k : keep) {
+        const auto& b = blocks[k];
+        const size_t end = out.size() + record_bytes(b);
         AotRecordHeader rh{};
         rh.location = b.location;
         rh.guest_size = b.guest_size;
@@ -421,19 +438,16 @@ bool serialize_aot_buffer(const FileOrigin& origin, u64 abi_hash, u32 flags,
         rh.reloc_count = static_cast<u16>(b.relocs.size());
         rh.link_count = static_cast<u16>(b.links.size());
         rh.leaving_count = static_cast<u16>(b.leaving.size());
-
-        u8* p = out.data() + cursor;
-        std::memcpy(p, &rh, sizeof rh);
-        p += sizeof rh;
-        std::memcpy(p, b.code.data(), b.code.size());
-        p += code_padded;
-        if (reloc_bytes) std::memcpy(p, b.relocs.data(), reloc_bytes);
-        p += reloc_bytes;
-        if (link_bytes) std::memcpy(p, b.links.data(), link_bytes);
-        p += link_bytes;
-        if (leave_bytes) std::memcpy(p, b.leaving.data(), leave_bytes);
-        cursor += rec_sz;
+        put(&rh, sizeof rh);
+        put(b.code.data(), b.code.size());
+        out.resize(out.size() + align8(b.code.size()) - b.code.size());
+        put(b.relocs.data(), b.relocs.size() * sizeof(Dynarmic::A32::AotReloc));
+        put(b.links.data(), b.links.size() * sizeof(Dynarmic::A32::AotBlockLink));
+        put(b.leaving.data(), b.leaving.size() * sizeof(Dynarmic::A32::AotLeaving));
+        out.resize(end);
+        if (!write_out(kPiece)) return false;
     }
+    if (!write_out(0)) return false;
 
     AotFileHeader hdr{};
     std::memcpy(hdr.magic, kAotMagic, sizeof kAotMagic);
@@ -448,9 +462,8 @@ bool serialize_aot_buffer(const FileOrigin& origin, u64 abi_hash, u32 flags,
     hdr.image_base = origin.image_base;
     hdr.image_size = origin.image_size;
     hdr.block_count = count;
-    hdr.payload_hash = fnv1a_64(out.data() + sizeof(AotFileHeader), out.size() - sizeof(AotFileHeader));
-    std::memcpy(out.data(), &hdr, sizeof hdr);
-    return true;
+    hdr.payload_hash = hash;
+    return pwrite(fd, &hdr, sizeof hdr, 0) == static_cast<ssize_t>(sizeof hdr);
 }
 
 bool merge_and_save_aot_file(const AotModule& mod, u64 abi_hash, std::vector<Dynarmic::A32::AotBlock>&& fresh,
@@ -461,6 +474,16 @@ bool merge_and_save_aot_file(const AotModule& mod, u64 abi_hash, std::vector<Dyn
     int lfd = ::open(mod.lock_path.c_str(), O_RDWR | O_CREAT | O_CLOEXEC, 0600);
     if (lfd < 0) return false;
     flock(lfd, LOCK_EX);
+
+    // A large complete file can have come since this program mapped the module: persist_batch() looks at the size it had
+    // then. For a few blocks more, all of it would be read and written again, up to kMaxAotFileBytes each time.
+    AotFileHeader there{};
+    size_t there_bytes = 0;
+    if (!precompile_complete && read_aot_header(mod.aot_path, there, there_bytes) && there_bytes > kMaxRewrittenBytes &&
+        (there.flags & kAotFlagPrecompileComplete) != 0 && validate_header(there, there_bytes, mod.origin, abi_hash)) {
+        ::close(lfd);
+        return false;
+    }
 
     std::vector<Dynarmic::A32::AotBlock> existing;
     u32 existing_flags = 0;
@@ -489,19 +512,17 @@ bool merge_and_save_aot_file(const AotModule& mod, u64 abi_hash, std::vector<Dyn
     const bool need_write = replace || added > 0 || (precompile_complete && !(existing_flags & kAotFlagPrecompileComplete));
     bool ok = false;
     if (need_write) {
-        std::vector<u8> serialized;
-        if (serialize_aot_buffer(mod.origin, abi_hash, merged_flags, existing, serialized)) {
-            std::string tmp = aot_dir_path + "/new.XXXXXX";
-            int tfd = mkostemp(tmp.data(), O_CLOEXEC);
-            if (tfd >= 0) {
-                ok = write_all(tfd, serialized.data(), serialized.size()) && fdatasync(tfd) == 0 &&
-                     rename(tmp.c_str(), mod.aot_path.c_str()) == 0;
-                ::close(tfd);
-                if (!ok) unlink(tmp.c_str());
-            }
-            if (ok && saved_blocks) *saved_blocks = existing.size();
-            if (ok && saved_bytes) *saved_bytes = serialized.size();
+        size_t file_bytes = 0;
+        std::string tmp = aot_dir_path + "/new.XXXXXX";
+        int tfd = mkostemp(tmp.data(), O_CLOEXEC);
+        if (tfd >= 0) {
+            ok = write_aot_file(tfd, mod.origin, abi_hash, merged_flags, existing, file_bytes) && fdatasync(tfd) == 0 &&
+                 rename(tmp.c_str(), mod.aot_path.c_str()) == 0;
+            ::close(tfd);
+            if (!ok) unlink(tmp.c_str());
         }
+        if (ok && saved_blocks) *saved_blocks = existing.size();
+        if (ok && saved_bytes) *saved_bytes = file_bytes;
     } else {
         ok = true;
         if (saved_blocks) *saved_blocks = existing.size();
@@ -534,7 +555,7 @@ void persist_batch(std::vector<Dynarmic::A32::AotBlock>&& batch) {
         AotModule* m = g_module_slots[idx];
         // Skip runtime rewrites for large pre-compiled .aot files (> 4 MiB) or relocated modules whose canonical
         // fixed-base .aot file already exists on disk (prevents clobbering fixed-base caches).
-        if (m->map_size > (4u << 20)) continue;
+        if (m->map_size > kMaxRewrittenBytes) continue;
         if (!m->map_base && has_valid_other_base_aot(m->aot_path, m->host_path, m->origin, abi)) continue;
         size_t total_blks = 0, total_bytes = 0;
         if (merge_and_save_aot_file(*m, abi, std::move(list), &total_blks, &total_bytes)) {

@@ -40,7 +40,7 @@ crates/w10m-image/target/release/w10m-image build --profile crates/w10m-image/pr
 微软随应用带来的许可证文件原样保留，与 `Programs\CommonFiles\Xaps` 里的原件相同。core 和 full 都通过【实测】。
 两个旧格式的 hive（`settings.dat`、`BCD-Template`）工具读不了，`verify` 会列出它们。
 
-**我们自己的文件**：不来自微软的文件写在 profile 的 `[[ours]]` 里，现在有 23 个，另外 48 个是我们的应用的（`own-apps.toml`）。0.7.5 有 22 个：没有 32 位的 `pntd3d.dll`。0.7 有 21 个：没有 32 位的 `pntcamera.dll`。0.6 只有 18 个：没有 `pntcamera.dll`、`pntspeaker.dll` 和 `setup.exe`。
+**我们自己的文件**：不来自微软的文件写在 profile 的 `[[ours]]` 里，现在有 26 个，另外 48 个是我们的应用的（`own-apps.toml`）。0.7.5 有 22 个：没有 32 位的 `pntd3d.dll`。0.7 有 21 个：没有 32 位的 `pntcamera.dll`。0.6 只有 18 个：没有 `pntcamera.dll`、`pntspeaker.dll` 和 `setup.exe`。
 
 | 文件 | 用途 | 构建前先运行 |
 |---|---|---|

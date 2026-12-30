@@ -2177,8 +2177,8 @@ A known WAV sent through the whole software stack and compared with the original
     mixer), and comes back afterwards; focus lost for a short time: the stream is closed and later comes back by itself; focus
     lost for good: it stays stopped until a volume key is pressed or a new sound begins; no sound during a call, it comes back
     afterwards.
-  - Home key pressed: goes on playing, 0 frames lost. Android's media volume is 0: the app says so once, and the volume keys go to
-    Android first.
+  - Home key pressed: goes on playing, 0 frames lost. Android's media volume is 0: the app says nothing about it (until
+    0.7.10-beta2 once for each start), and the volume keys go to Android first.
   - Ending the host of Windows during playback (SIGKILL and SIGTERM): the stream is closed within 0.3 seconds, the app goes on and
     shows "Try again"; after trying again there is sound once more and no process is left over; after three starts and ends, the
     number of the app's descriptors is unchanged (172).
