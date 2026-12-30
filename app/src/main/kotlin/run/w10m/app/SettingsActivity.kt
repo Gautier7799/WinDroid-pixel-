@@ -10,6 +10,7 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
+import android.content.res.Configuration
 import android.graphics.Typeface
 import android.graphics.drawable.ColorDrawable
 import android.net.ConnectivityManager
@@ -166,6 +167,12 @@ class SettingsActivity : Activity() {
 
     /** The page that the activity was opened for. */
     private fun asked() = if (intent.getStringExtra(PAGE) == LOGS) Page.LOGS else Page.LIST
+
+    /** A new size of the display does not always make the page again. */
+    override fun onConfigurationChanged(new: Configuration) {
+        super.onConfigurationChanged(new)
+        updateResolutionLabel()
+    }
 
     override fun onSaveInstanceState(out: Bundle) {
         super.onSaveInstanceState(out)
@@ -535,7 +542,7 @@ class SettingsActivity : Activity() {
     }
 
     private fun updateResolutionLabel() {
-        val (w, h) = session.targetResolution(this)
+        val (w, h) = session.targetResolution()
         resolutionValue.text = if (session.windows.nativeResolution) {
             getString(R.string.display_resolution_native, w, h)
         } else {
@@ -544,7 +551,7 @@ class SettingsActivity : Activity() {
     }
 
     private fun askRestartForDisplay() {
-        val same = session.targetResolution(this) == session.sessionWidth to session.sessionHeight
+        val same = session.targetResolution() == session.sessionWidth to session.sessionHeight
         if (session.state == Session.State.Running && !session.settingUp && !same) askPower(restart = true, why = getString(R.string.display_restart_message))
     }
 

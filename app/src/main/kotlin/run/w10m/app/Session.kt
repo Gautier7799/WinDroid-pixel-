@@ -52,13 +52,10 @@ class Session private constructor(private val context: Context) : Link.Listener 
         private set
     fun targetRefreshRate(): Int = windows.effectiveRefreshRate(displayMaxRefreshRate)
 
-    /**
-     * The size of Windows' screen from the next start on. The display is asked each time: one that folds has two sizes.
-     * [by]: a page asks for itself, the app as a whole learns of a new size later than a page that is made again for it.
-     */
-    fun targetResolution(by: Context = context): Pair<Int, Int> {
+    /** The size of Windows' screen from the next start on. The display is asked each time: one that folds has two sizes. */
+    fun targetResolution(): Pair<Int, Int> {
         if (!windows.nativeResolution) return WIDTH to HEIGHT
-        val display = by.getSystemService(WindowManager::class.java).maximumWindowMetrics
+        val display = context.getSystemService(WindowManager::class.java).maximumWindowMetrics
         return resolveResolution(
             extendCutout = windows.extendIntoCutout,
             physW = display.bounds.width(),
