@@ -125,6 +125,20 @@
     <!-- Settings & Menu -->
     <string name="menu">菜单</string>
     <string name="settings_version">WinDroid %1$s</string>
+    <string name="network_default">Android 网络连接</string>
+    <string name="network_manage">管理网络</string>
+    <string name="network_wifi">Wi-Fi</string>
+    <string name="network_cell">移动数据</string>
+    <string name="network_eth">以太网</string>
+    <string name="network_other">其他网络</string>
+    <string name="network_none">无默认网络</string>
+    <string name="network_metered">按流量计费</string>
+    <string name="network_private_dns">私人 DNS</string>
+    <string name="network_blocked">Android 已限制 WinDroid 访问网络。</string>
+    <string name="network_sign_in">登录此网络后才能上网。</string>
+    <string name="network_online">Android 已确认可以上网。</string>
+    <string name="network_unknown">Android 尚未确认能否上网。</string>
+    <string name="network_unavailable">无法打开 Android 网络设置。</string>
     <string name="settings_title">设置</string>
     <string name="settings_line">%1$s：%2$s</string>
     <string name="settings_system">系统</string>

@@ -126,6 +126,20 @@
     <!-- Settings & Menu -->
     <string name="menu">Menu</string>
     <string name="settings_version">WinDroid %1$s</string>
+    <string name="network_default">Android connection</string>
+    <string name="network_manage">Manage networks</string>
+    <string name="network_wifi">Wi-Fi</string>
+    <string name="network_cell">Mobile data</string>
+    <string name="network_eth">Ethernet</string>
+    <string name="network_other">Other network</string>
+    <string name="network_none">No default network</string>
+    <string name="network_metered">Metered</string>
+    <string name="network_private_dns">Private DNS</string>
+    <string name="network_blocked">Android is blocking network access for WinDroid.</string>
+    <string name="network_sign_in">Sign in to this network to get online.</string>
+    <string name="network_online">Android confirmed internet access.</string>
+    <string name="network_unknown">Android has not confirmed internet access.</string>
+    <string name="network_unavailable">Cannot open Android network settings.</string>
     <string name="settings_title">Settings</string>
     <string name="settings_line">%1$s: %2$s</string>
     <string name="settings_system">System</string>

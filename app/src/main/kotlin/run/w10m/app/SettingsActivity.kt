@@ -12,11 +12,13 @@ import android.content.Context
 import android.content.Intent
 import android.graphics.Typeface
 import android.graphics.drawable.ColorDrawable
+import android.net.ConnectivityManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.provider.Settings
 import android.text.TextUtils
 import android.text.format.DateUtils
 import android.text.format.Formatter
@@ -71,6 +73,8 @@ class SettingsActivity : Activity() {
     private lateinit var power: Button
     private lateinit var pin: Button
     private lateinit var pinHint: TextView
+    private lateinit var networkStatus: TextView
+    private var network: DefaultNetwork? = null
     private lateinit var graphics: View
     private lateinit var refreshValue: TextView
     private lateinit var aotSummary: TextView
@@ -175,11 +179,19 @@ class SettingsActivity : Activity() {
         updater.addListener(onUpdate)
         session.watch(onSession)
         showPortalState()
+        val connectivity = getSystemService(ConnectivityManager::class.java)
+        val callback = DefaultNetwork { showNetwork() }
+        network = callback
+        // Without a network the callback says nothing.
+        if (connectivity.activeNetwork == null) showNetwork()
+        connectivity.registerDefaultNetworkCallback(callback, main)
         if (page == Page.LOGS) main.post(refreshLog)
         main.post(refreshPinning)
     }
 
     override fun onPause() {
+        network?.let { getSystemService(ConnectivityManager::class.java).unregisterNetworkCallback(it) }
+        network = null
         session.unwatch(onSession)
         updater.removeListener(onUpdate)
         updater.settingsInFront = false
@@ -352,6 +364,10 @@ class SettingsActivity : Activity() {
             pinHint = look.text(13f, look.soft)
             addView(pin, look.own(14))
             addView(pinHint, look.full(6))
+            heading(R.string.network_default)
+            networkStatus = look.text()
+            addView(networkStatus, look.full(12))
+            addView(look.button(R.string.network_manage) { openNetwork() }, look.own(12))
             graphics = look.column().apply {
                 heading(R.string.settings_graphics)
                 toggle(R.string.gpu, R.string.gpu_about, session.windows.gpu) { session.windows.gpu = it }
@@ -369,6 +385,46 @@ class SettingsActivity : Activity() {
             addView(aotButton, look.own(10))
             toggle(R.string.verbose_log, R.string.verbose_log_about, session.windows.verboseLog) { session.windows.verboseLog = it }
         }
+    }
+
+    private fun showNetwork() {
+        val n = network ?: return
+        if (n.current != null && n.kind == "none") return
+        val transport = getString(when (n.kind) {
+            "wifi" -> R.string.network_wifi
+            "cell" -> R.string.network_cell
+            "eth" -> R.string.network_eth
+            "other" -> R.string.network_other
+            else -> R.string.network_none
+        })
+        val details = buildList {
+            add(transport)
+            if (n.vpn) add("VPN")
+            if (n.metered) add(getString(R.string.network_metered))
+            if (n.privateDns) add(getString(R.string.network_private_dns))
+        }.joinToString(" · ")
+        val status = when {
+            n.blocked -> R.string.network_blocked
+            n.portal -> R.string.network_sign_in
+            n.validated -> R.string.network_online
+            else -> R.string.network_unknown
+        }
+        networkStatus.text = if (n.current == null) details else "$details\n" + getString(status)
+    }
+
+    private fun openNetwork() {
+        if (settingsBarred()) return
+        for (action in listOf(Settings.Panel.ACTION_INTERNET_CONNECTIVITY, Settings.Panel.ACTION_WIFI, Settings.ACTION_WIFI_SETTINGS)) {
+            try {
+                startActivity(Intent(action))
+                return
+            } catch (_: ActivityNotFoundException) {
+                continue
+            } catch (_: SecurityException) {
+                continue
+            }
+        }
+        Toast.makeText(this, R.string.network_unavailable, Toast.LENGTH_LONG).show()
     }
 
     private fun filesPage(): View {
