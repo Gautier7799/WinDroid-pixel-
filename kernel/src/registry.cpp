@@ -1828,23 +1828,54 @@ static void mount_all() {
         plugin(microphone_plugin::kClass, microphone_plugin::kFile);
         if (speaker_is_on_the_drive() && apps_are_installed()) recording_endpoint(machine), recording_buffer(machine);
     }
-    // Open-source AAC Audio ReMuxer + Decoder MFTs (pntaac.dll) replacing MSAudDecMFT.dll's clipsp-gated CLSIDs
-    // so MediaTranscoder can save .m4a recordings (Voice Recorder) and MFMediaEngine can decode AAC playback.
+    // Open-source AAC MFTs (pntaac.dll):
+    // - Decoder uses our own CLSID registered as Media Foundation's Preferred AAC decoder (matching video_registry()),
+    //   leaving Microsoft's {32D186A7-218F-4C75-8876-DD77273A8999} untouched.
+    // - ReMuxer {BBA922ED-0AB7-40A7-9E69-495984866A23} has no MediaFoundation\Transforms/Preferred entry in the
+    //   10.0.15254 SOFTWARE hive (only CLSID/InprocServer32), so it is kept there pending maintainer decision.
     {
-        constexpr const char16_t* kAacClsids[] = {
-            u"{BBA922ED-0AB7-40A7-9E69-495984866A23}",  // Microsoft AAC Audio ReMuxer MFT
-            u"{32D186A7-218F-4C75-8876-DD77273A8999}",  // Microsoft AAC Audio Decoder MFT
-        };
-        const bool aac64 = access(path_on_c(u"\\Windows\\System32\\pntaac.dll").c_str(), F_OK) == 0;
-        const bool aac32 = access(path_on_c(u"\\Windows\\SysArm32\\pntaac.dll").c_str(), F_OK) == 0;
-        for (const char16_t* clsid : kAacClsids) {
-            if (aac64) plugin(clsid, u"pntaac.dll");
-            if (aac32) {
-                RegNode* cls = &machine;
-                for (const char16_t* k : {u"SOFTWARE", u"Classes", u"WowAA32Node", u"CLSID", clsid, u"InprocServer32"}) cls = &ensure(*cls, k, false);
-                set_sz(*cls, u"", u"%SystemRoot%\\System32\\pntaac.dll", reg::REG_EXPAND_SZ);
-                set_sz(*cls, u"ThreadingModel", u"Both");
-            }
+        constexpr const char16_t* kAacDecoderId = u"{8C6D1E2A-4F3B-4A79-9E51-2D7A0C8B6E41}";
+        constexpr const char16_t* kAacDecoderBare = u"8C6D1E2A-4F3B-4A79-9E51-2D7A0C8B6E41";
+        constexpr const char16_t* kAacRemuxerId = u"{BBA922ED-0AB7-40A7-9E69-495984866A23}";
+        for (const bool arm32 : {false, true}) {
+            const std::u16string system = arm32 ? u"SysArm32" : u"System32";
+            if (access(path_on_c(u"\\Windows\\" + system + u"\\pntaac.dll").c_str(), F_OK) != 0) continue;
+            const std::u16string classes_path =
+                std::u16string(u"\\REGISTRY\\MACHINE\\SOFTWARE\\Classes\\") + (arm32 ? u"WowAA32Node\\" : u"");
+            const std::u16string mft_root = classes_path + u"MediaFoundation\\Transforms\\";
+
+            // Decoder: own CLSID + Transforms + Categories\audio decoders + Preferred
+            const auto dec_cls = reg_make(classes_path + u"CLSID\\" + kAacDecoderId + u"\\InprocServer32");
+            reg_set_text(dec_cls, u"", u"%SystemRoot%\\System32\\pntaac.dll", reg::REG_EXPAND_SZ);  // wow64.dll maps SysArm32
+            reg_set_text(dec_cls, u"ThreadingModel", u"Both");
+            const auto ours = reg_make(mft_root + kAacDecoderBare);
+            reg_set_text(ours, u"", u"WinDroid AAC Audio Decoder MFT");
+            auto write_audio_types = [&](const char16_t* name, std::initializer_list<u32> subtypes) {
+                static constexpr u8 kRest[12] = {0, 0, 0x10, 0, 0x80, 0, 0, 0xAA, 0, 0x38, 0x9B, 0x71};
+                std::vector<u8> v;
+                v.reserve(subtypes.size() * 32);
+                for (u32 st : subtypes) {
+                    const size_t at = v.size();
+                    v.resize(at + 32);
+                    std::memcpy(v.data() + at, "auds", 4);
+                    std::memcpy(v.data() + at + 4, kRest, 12);
+                    std::memcpy(v.data() + at + 16, &st, 4);
+                    std::memcpy(v.data() + at + 20, kRest, 12);
+                }
+                if (ours) reg_set_value(*ours, name, reg::REG_BINARY, v.data(), static_cast<u32>(v.size()));
+            };
+            write_audio_types(u"InputTypes", {0x00001610u, 0x000000FFu, 0x00001600u});
+            write_audio_types(u"OutputTypes", {0x00000003u, 0x00000001u});
+            reg_make(mft_root + u"Categories\\9ea73fb4-ef7a-4559-8d5d-719d8f0426c7\\" + kAacDecoderBare);
+            const auto pref = reg_make(mft_root + u"Preferred");
+            reg_set_text(pref, u"{00001610-0000-0010-8000-00AA00389B71}", kAacDecoderId);
+            reg_set_text(pref, u"{000000ff-0000-0010-8000-00AA00389B71}", kAacDecoderId);
+            reg_set_text(pref, u"{00001600-0000-0010-8000-00AA00389B71}", kAacDecoderId);
+
+            // ReMuxer: CLSID only (no Transforms/Preferred lookup path on 10.0.15254)
+            const auto remux_cls = reg_make(classes_path + u"CLSID\\" + kAacRemuxerId + u"\\InprocServer32");
+            reg_set_text(remux_cls, u"", u"%SystemRoot%\\System32\\pntaac.dll", reg::REG_EXPAND_SZ);
+            reg_set_text(remux_cls, u"ThreadingModel", u"Both");
         }
     }
     // Older kernels had a driver of their own for sound, and wrote this file for it. The image has none.

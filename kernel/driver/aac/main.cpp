@@ -1,6 +1,6 @@
 // pntaac.dll: clean open-source Media Foundation IMFTransform plugins for Windows 10 Mobile:
 //   - CLSID {BBA922ED-0AB7-40A7-9E69-495984866A23}: AAC Audio ReMuxer MFT (ADTS <-> Raw AAC)
-//   - CLSID {32D186A7-218F-4C75-8876-DD77273A8999}: AAC Audio Decoder MFT (AAC-LC / HE-AAC -> Float/PCM via FAAD2)
+//   - CLSID {8C6D1E2A-4F3B-4A79-9E51-2D7A0C8B6E41}: AAC Audio Decoder MFT (own CLSID, registered as Preferred)
 // Code from FAAD2 is copyright (c) Nero AG, www.nero.com (GPLv2+).
 #include <windows.h>
 
@@ -50,6 +50,10 @@ void __cdecl free(void* p) {
 }
 void* __cdecl __acrt_iob_func(unsigned) { return nullptr; }
 int __cdecl __stdio_common_vfprintf(unsigned long long, void*, const char*, void*, va_list) { return 0; }
+#if !defined(_MSC_VER)
+// GNU/MinGW targets (zig cc *-windows-gnu) emit direct fprintf calls from FAAD2's ps_dec.c/syntax.c.
+int __cdecl fprintf(void*, const char*, ...) { return 0; }
+#endif
 #if defined(_M_ARM)
 // Windows ARM32 ABI (verified against clang thumbv7 codegen): r1:r0 = divisor, r3:r2 = dividend -> r1:r0 = quotient.
 int64_t __rt_sdiv64(int64_t divisor, int64_t dividend) {
@@ -93,7 +97,7 @@ void say(const char* fmt, ...) {
 
 // Well-known GUIDs (verified against Windows SDK 10.0.26100.0 mfapi.h / mftransform.h).
 constexpr CLSID kClsidAacRemuxer = {0xBBA922ED, 0x0AB7, 0x40A7, {0x9E, 0x69, 0x49, 0x59, 0x84, 0x86, 0x6A, 0x23}};
-constexpr CLSID kClsidAacDecoder = {0x32D186A7, 0x218F, 0x4C75, {0x88, 0x76, 0xDD, 0x77, 0x27, 0x3A, 0x89, 0x99}};
+constexpr CLSID kClsidAacDecoder = {0x8C6D1E2A, 0x4F3B, 0x4A79, {0x9E, 0x51, 0x2D, 0x7A, 0x0C, 0x8B, 0x6E, 0x41}};
 constexpr IID kIidUnknown = {0x00000000, 0x0000, 0x0000, {0xC0, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x46}};
 constexpr IID kIidClassFactory = {0x00000001, 0x0000, 0x0000, {0xC0, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x46}};
 constexpr IID kIidMFTransform = {0xBF94C121, 0x5B05, 0x4E6F, {0x80, 0x00, 0xBA, 0x59, 0x89, 0x61, 0x41, 0x4D}};
@@ -147,6 +151,7 @@ struct MfPlat {
     using CreateMemoryBufferFn = HRESULT(WINAPI*)(DWORD, IMFMediaBuffer**);
     using CreateAttributesFn = HRESULT(WINAPI*)(IMFAttributes**, UINT32);
 
+    volatile LONG state = 0;  // 0 = uninit, 1 = initializing, 2 = ready
     HMODULE mod = nullptr;
     CreateMediaTypeFn create_media_type = nullptr;
     CreateSampleFn create_sample = nullptr;
@@ -154,14 +159,33 @@ struct MfPlat {
     CreateAttributesFn create_attributes = nullptr;
 
     bool init() {
-        if (create_media_type) return true;
-        mod = LoadLibraryW(L"mfplat.dll");
-        if (!mod) return false;
-        create_media_type = reinterpret_cast<CreateMediaTypeFn>(GetProcAddress(mod, "MFCreateMediaType"));
-        create_sample = reinterpret_cast<CreateSampleFn>(GetProcAddress(mod, "MFCreateSample"));
-        create_memory_buffer = reinterpret_cast<CreateMemoryBufferFn>(GetProcAddress(mod, "MFCreateMemoryBuffer"));
-        create_attributes = reinterpret_cast<CreateAttributesFn>(GetProcAddress(mod, "MFCreateAttributes"));
-        return create_media_type && create_sample && create_memory_buffer && create_attributes;
+        for (;;) {
+            const LONG s = InterlockedCompareExchange(&state, 0, 0);
+            if (s == 2) return true;
+            if (InterlockedCompareExchange(&state, 1, 0) == 0) {
+                HMODULE m = mod ? mod : LoadLibraryW(L"mfplat.dll");
+                if (!m) {
+                    InterlockedExchange(&state, 0);
+                    return false;
+                }
+                auto cmt = reinterpret_cast<CreateMediaTypeFn>(GetProcAddress(m, "MFCreateMediaType"));
+                auto cs = reinterpret_cast<CreateSampleFn>(GetProcAddress(m, "MFCreateSample"));
+                auto cmb = reinterpret_cast<CreateMemoryBufferFn>(GetProcAddress(m, "MFCreateMemoryBuffer"));
+                auto ca = reinterpret_cast<CreateAttributesFn>(GetProcAddress(m, "MFCreateAttributes"));
+                mod = m;
+                if (!cmt || !cs || !cmb || !ca) {
+                    InterlockedExchange(&state, 0);
+                    return false;
+                }
+                create_media_type = cmt;
+                create_sample = cs;
+                create_memory_buffer = cmb;
+                create_attributes = ca;
+                InterlockedExchange(&state, 2);
+                return true;
+            }
+            YieldProcessor();
+        }
     }
 };
 
@@ -243,6 +267,12 @@ struct FrameQueue {
         return true;
     }
 
+    bool peek(QueuedFrame& out) const {
+        if (!count) return false;
+        out = items[head];
+        return true;
+    }
+
     bool pop(QueuedFrame& out) {
         if (!count) return false;
         out = items[head];
@@ -260,15 +290,13 @@ struct ScopedLock {
 };
 
 // Shared helper to deliver one QueuedFrame into an MFT_OUTPUT_DATA_BUFFER.
-HRESULT deliver_output_sample(QueuedFrame& f, bool more_pending, MFT_OUTPUT_DATA_BUFFER* out_buf) {
+// Does NOT free f.data so the caller keeps the frame queued on failure and frees it only after popping on S_OK.
+HRESULT deliver_output_sample(const QueuedFrame& f, bool more_pending, MFT_OUTPUT_DATA_BUFFER* out_buf) {
     IMFSample* out_sample = out_buf->pSample;
     bool allocated_sample = false;
     if (!out_sample) {
         HRESULT hr = g_mf.create_sample(&out_sample);
-        if (FAILED(hr) || !out_sample) {
-            HeapFree(GetProcessHeap(), 0, f.data);
-            return FAILED(hr) ? hr : E_OUTOFMEMORY;
-        }
+        if (FAILED(hr) || !out_sample) return FAILED(hr) ? hr : E_OUTOFMEMORY;
         allocated_sample = true;
     }
 
@@ -290,7 +318,6 @@ HRESULT deliver_output_sample(QueuedFrame& f, bool more_pending, MFT_OUTPUT_DATA
     if (!buf) {
         HRESULT hr = g_mf.create_memory_buffer(f.len ? f.len : 1, &buf);
         if (FAILED(hr) || !buf) {
-            HeapFree(GetProcessHeap(), 0, f.data);
             if (allocated_sample) out_sample->Release();
             return FAILED(hr) ? hr : E_OUTOFMEMORY;
         }
@@ -299,18 +326,18 @@ HRESULT deliver_output_sample(QueuedFrame& f, bool more_pending, MFT_OUTPUT_DATA
 
     BYTE* dst = nullptr;
     HRESULT hr = buf->Lock(&dst, nullptr, nullptr);
-    if (SUCCEEDED(hr) && dst) {
-        if (f.len) memcpy(dst, f.data, f.len);
-        buf->Unlock();
-        buf->SetCurrentLength(f.len);
-    }
-    HeapFree(GetProcessHeap(), 0, f.data);
-
-    if (FAILED(hr)) {
+    if (FAILED(hr) || !dst) {
+        if (SUCCEEDED(hr)) {
+            buf->Unlock();
+            hr = E_POINTER;
+        }
         buf->Release();
         if (allocated_sample) out_sample->Release();
         return hr;
     }
+    if (f.len) memcpy(dst, f.data, f.len);
+    buf->Unlock();
+    buf->SetCurrentLength(f.len);
 
     if (added_buf) out_sample->AddBuffer(buf);
     buf->Release();
@@ -717,8 +744,13 @@ public:
         if (!g_mf.init()) return E_FAIL;
 
         QueuedFrame f{};
-        queue_.pop(f);
-        return deliver_output_sample(f, queue_.count > 0, &samples[0]);
+        queue_.peek(f);
+        HRESULT hr = deliver_output_sample(f, queue_.count > 1, &samples[0]);
+        if (SUCCEEDED(hr)) {
+            queue_.pop(f);
+            if (f.data) HeapFree(GetProcessHeap(), 0, f.data);
+        }
+        return hr;
     }
 
 private:
@@ -768,7 +800,7 @@ private:
 };
 
 // ============================================================================================
-// 2. AAC Audio Decoder MFT ({32D186A7-218F-4C75-8876-DD77273A8999}) powered by FAAD2
+// 2. AAC Audio Decoder MFT ({8C6D1E2A-4F3B-4A79-9E51-2D7A0C8B6E41}) powered by FAAD2
 // ============================================================================================
 class AacDecoderMft final : public IMFTransform {
 public:
@@ -1045,6 +1077,12 @@ public:
                         if (f.offset > 0) pending_.consume(f.offset);
                         break;
                     }
+                    if (f.num_raw_blocks > 1) {
+                        if (err_logged_++ < 3)
+                            say("[pntaac-dec] skipping ADTS frame with %u raw data blocks", f.num_raw_blocks);
+                        pending_.consume(f.offset + f.frame_len);
+                        continue;
+                    }
                     if (!decode_raw_au_locked(pending_.data + f.offset + f.header_len,
                                               static_cast<uint32_t>(f.payload_len), first && disc)) {
                         result = E_OUTOFMEMORY;
@@ -1074,8 +1112,13 @@ public:
         if (!g_mf.init()) return E_FAIL;
 
         QueuedFrame f{};
-        queue_.pop(f);
-        return deliver_output_sample(f, queue_.count > 0, &samples[0]);
+        queue_.peek(f);
+        HRESULT hr = deliver_output_sample(f, queue_.count > 1, &samples[0]);
+        if (SUCCEEDED(hr)) {
+            queue_.pop(f);
+            if (f.data) HeapFree(GetProcessHeap(), 0, f.data);
+        }
+        return hr;
     }
 
 private:
@@ -1113,7 +1156,8 @@ private:
         NeAACDecFrameInfo info{};
         void* decoded = NeAACDecDecode(dec_, &info, bytes, len);
         if (info.error != 0) {
-            say("[pntaac-dec] decode error=%u (%s) len=%u", info.error, NeAACDecGetErrorMessage(info.error), len);
+            if (err_logged_++ < 3)
+                say("[pntaac-dec] decode error=%u (%s) len=%u", info.error, NeAACDecGetErrorMessage(info.error), len);
             return true;  // skip corrupt frame instead of aborting playback
         }
         if (!decoded || info.samples == 0) return true;  // priming frame
@@ -1167,6 +1211,7 @@ private:
         pending_.clear();
         next_time_ = 0;
         has_next_time_ = false;
+        err_logged_ = 0;
     }
 
     volatile LONG ref_ = 1;
@@ -1182,6 +1227,7 @@ private:
     uint32_t out_rate_ = 48000;
     uint32_t out_channels_ = 2;
     bool out_float_ = true;
+    int err_logged_ = 0;
 
     ByteBuf pending_;
     FrameQueue queue_;

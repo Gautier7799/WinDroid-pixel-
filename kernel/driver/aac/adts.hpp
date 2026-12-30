@@ -162,8 +162,10 @@ inline AdtsStatus parse_adts_frame(const uint8_t* data, size_t len, AdtsFrame& o
 // Writes a 7-byte MPEG-4 ADTS header (protection_absent = 1, no CRC) for one raw AAC access unit.
 inline bool write_adts_header(uint8_t hdr[7], uint8_t audio_object_type, uint8_t freq_index, uint8_t chan_cfg, size_t raw_len) {
     const size_t frame_len = 7 + raw_len;
-    if (!hdr || freq_index >= 13 || frame_len > 0x1FFF || audio_object_type == 0 || audio_object_type > 4) return false;
-    const uint8_t profile = static_cast<uint8_t>(audio_object_type - 1);
+    // HE-AAC (AOT 5 = SBR, 29 = PS) carries extension data inside the raw payload; ADTS profile signals AAC-LC (AOT 2).
+    const uint8_t adts_aot = (audio_object_type == 5 || audio_object_type == 29) ? 2 : audio_object_type;
+    if (!hdr || freq_index >= 13 || frame_len > 0x1FFF || adts_aot == 0 || adts_aot > 4) return false;
+    const uint8_t profile = static_cast<uint8_t>(adts_aot - 1);
     hdr[0] = 0xFF;
     hdr[1] = 0xF1;  // MPEG-4 (ID=0), layer=00, protection_absent=1
     hdr[2] = static_cast<uint8_t>((profile << 6) | (freq_index << 2) | ((chan_cfg >> 2) & 1));
