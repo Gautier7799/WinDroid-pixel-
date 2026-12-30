@@ -46,6 +46,7 @@
 #include "microphone.hpp"
 #include "sound.hpp"
 #include "camera.hpp"
+#include "video.hpp"
 #include "widen.hpp"
 #include "wmi.hpp"
 
@@ -261,6 +262,7 @@ static NTSTATUS open_file(Call& c, u64 handle_out, u32 access, u64 attrs, u64 io
         else if (d == u"PNTSPEAKER") f = make_fd_file(-1, false, Device::Sound);  // nt/sound.cpp
         else if (d == u"PNTMICROPHONE") f = make_fd_file(-1, false, Device::Microphone);  // nt/microphone.cpp
         else if (d == u"PNTCAMERA") f = make_fd_file(-1, false, Device::Camera);  // nt/camera.cpp
+        else if (d == u"PNTVIDEO") f = make_fd_file(-1, false, Device::Video);  // nt/video.cpp
         else if (d == u"PNTANDROID") f = make_fd_file(-1, false, Device::Android);
         else if (d == u"MMCSS\\MMTHREAD" || d == u"MMCSS\\TASKINDEX")
             opened = mmcss_open(*(f = make_fd_file(-1, false, Device::Mmcss)), d == u"MMCSS\\MMTHREAD", ea, ea_len);
@@ -1258,6 +1260,12 @@ NTSYS(NtDeviceIoControlFile) {
     if (f->dev == Device::Camera) {
         u64 info = 0;
         s = camera_ioctl(*f, c.arg32(5), c.arg(6), c.arg32(7), c.arg(8), c.arg32(9), info);
+        if (nt_success(s)) complete_io(c, c.arg(1), c.arg(4), s, info);
+        return s;
+    }
+    if (f->dev == Device::Video) {
+        u64 info = 0;
+        s = video_ioctl(*f, c.arg32(5), c.arg(6), c.arg32(7), c.arg(8), c.arg32(9), info);
         if (nt_success(s)) complete_io(c, c.arg(1), c.arg(4), s, info);
         return s;
     }

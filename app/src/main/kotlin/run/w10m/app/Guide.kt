@@ -89,6 +89,7 @@ class Guide(private val activity: Activity, private val look: Look, private val 
 
     /** `entry`: what Android's own Settings scrolls to and marks. Others do not know it and show the page from its top. */
     private fun open(page: String, entry: String) {
+        if (activity.settingsBarred()) return
         runCatching { activity.startActivity(Intent(page).putExtra(":settings:fragment_args_key", entry)) }
             .onFailure { runCatching { activity.startActivity(Intent(Settings.ACTION_SETTINGS)) } }
     }

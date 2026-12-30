@@ -112,6 +112,8 @@ NTSTATUS list_adapters(u64 count_at, u64 list) {
 
 }  // namespace
 
+bool draws_on_gpu() { return two_adapters() || (windows_mobile() && chosen_for_gpu() && gpu_fit()); }
+
 namespace dxgk {
 Object::~Object() {
     u64 whole = 0;
