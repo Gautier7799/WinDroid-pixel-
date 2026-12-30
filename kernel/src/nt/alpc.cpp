@@ -1034,8 +1034,9 @@ void dump(Port* p, const u8* d, size_t n) {
     }
 }
 
-// Sends a message or an answer. wait_id gets the identity of one that the caller waits for.
-NTSTATUS send_message(Port* p, u32 flags, u64 send, u64 attrs, u32& wait_id) {
+// Sends a message or an answer. wait_id gets the identity of one that the caller waits for. numbered() is called once
+// `send` and `attrs` have it, before anyone can answer.
+NTSTATUS send_message(Port* p, u32 flags, u64 send, u64 attrs, u32& wait_id, const std::function<void()>& numbered = {}) {
     int side = p->kind != Port::Client;
     Outgoing o;
     NTSTATUS s = gather(send, attrs, p->level, o);
@@ -1084,6 +1085,7 @@ NTSTATUS send_message(Port* p, u32 flags, u64 send, u64 attrs, u32& wait_id) {
         *gp<u32>(a + 0x14) = m->id;
         *gp<u32>(a + 0x18) = 0;
     }
+    if (numbered) numbered();
     const bool local = deliver(m);
     if (local) wake_self();
     return st::SUCCESS;
@@ -1656,7 +1658,8 @@ NTSYS(NtAlpcAcceptConnectPort) {
                        MessageAttributes(c.arg(7), narrow), c.flag(8), false, narrow);
 }
 
-NTSTATUS alpc_exchange(Call& c, u64 h, u32 flags, u64 send, u64 send_attrs, u64 recv, u64 len_ptr, u64 recv_attrs, u64 timeout) {
+NTSTATUS alpc_exchange(Call& c, u64 h, u32 flags, u64 send, u64 send_attrs, u64 recv, u64 len_ptr, u64 recv_attrs, u64 timeout,
+                       const std::function<void()>& numbered) {
     NTSTATUS s;
     auto po = port_of(h, s);
     if (!po) return s;
@@ -1670,7 +1673,7 @@ NTSTATUS alpc_exchange(Call& c, u64 h, u32 flags, u64 send, u64 send_attrs, u64 
     u32 wait_id = 0;
     int side = p->kind != Port::Client;  // 1: we are the server
     if (send) {
-        s = send_message(p, flags, send, send_attrs, wait_id);
+        s = send_message(p, flags, send, send_attrs, wait_id, numbered);
         count_promised(p, flags);
         if (!nt_success(s)) return s;
     }
@@ -1753,9 +1756,10 @@ NTSYS(NtAlpcSendWaitReceivePort) {
     const u32 flags = c.arg32(1);
     MessageCopy out(c.arg(2), 0, flags, true), in(c.arg(4), c.arg(5), flags, false);
     MessageAttributes sent(c.arg(3), flags & kFrom32), received(c.arg(6), flags & kFrom32);
-    NTSTATUS s = alpc_exchange(c, c.arg(0), flags & ~(kFrom32 | kWideHeader), out, sent, in, in.size(), received, c.arg(7));
-    sent.back(ATTR_SECURITY | ATTR_CONTEXT);  // it may have asked for a security context or message id
-    out.back_id();
+    // The number is in a 32-bit program's own memory as early as in a 64-bit one's, not only after the wait for an answer.
+    const auto numbered = [&] { out.back_id(), sent.back(ATTR_CONTEXT); };
+    NTSTATUS s = alpc_exchange(c, c.arg(0), flags & ~(kFrom32 | kWideHeader), out, sent, in, in.size(), received, c.arg(7), numbered);
+    sent.back(ATTR_SECURITY);  // it may have asked for a context
     in.back(s);
     if (s == st::SUCCESS && c.arg(4)) received.back();
     g_low_views.sweep();
