@@ -73,7 +73,7 @@ std::string query(const Interface& i, u32 oid) {
         case 0x00010206: return bytes(link_speed(i)) + bytes(link_speed(i));        // OID_GEN_MAX_LINK_SPEED: out, in
         case 0x00010114: return bytes<u32>(i.up ? 0 : 1);            // OID_GEN_MEDIA_CONNECT_STATUS
         case 0x00010106: return bytes<u32>(i.mtu);                   // OID_GEN_MAXIMUM_FRAME_SIZE
-        case 0x0001010C: return std::string("\x50\x4E\x54", 3);      // OID_GEN_VENDOR_ID ("PNT")
+        case 0x0001010C: return std::string("PNT", 4);               // OID_GEN_VENDOR_ID: three bytes of the maker, one of the card
         case 0x00020101: case 0x00020102: return bytes<u64>(0);      // OID_GEN_XMIT_OK, RCV_OK
         case 0x01010101: case 0x01010102:                            // OID_802_3_PERMANENT_ADDRESS, CURRENT_ADDRESS
             return std::string(reinterpret_cast<const char*>(kHiddenMac), 6);

@@ -391,8 +391,8 @@ static NTSTATUS system_info(u32 cls, u64 buf, u32 len, u32* ret) {
                 std::memcpy(t17 + 10, &width, 2);
                 const u16 size16 = total_mb < 0x7FFFu ? static_cast<u16>(total_mb) : 0x7FFFu;
                 std::memcpy(t17 + 12, &size16, 2);
-                t17[14] = 0x09;  // Form Factor: DIMM
-                t17[18] = 0x1A;  // Memory Type: DDR4/LPDDR
+                t17[14] = 0x02;  // Form Factor: Unknown
+                t17[18] = 0x02;  // Memory Type: Unknown
                 if (total_mb >= 0x7FFFu) {
                     const u32 ext_mb = static_cast<u32>(total_mb);
                     std::memcpy(t17 + 0x1C, &ext_mb, 4);

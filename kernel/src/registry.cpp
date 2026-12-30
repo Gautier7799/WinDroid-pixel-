@@ -1943,8 +1943,8 @@ static void mount_all() {
             set_dword(*maps, u"Start", 3);
     }
     // 3. Tips (WhatsNew.Store.exe) and Settings -> System -> About (phoneinfo.dll) query DeviceTargetingInfo.
-    // Populate hardware, firmware, radio, bootloader, SoC, and active carrier from real Android system properties
-    // when available, preserving any user-customized PhoneFriendlyName.
+    // The phone's own maker, model and firmware from Android's properties, preserving any user-customized PhoneFriendlyName.
+    // Every process does this for itself at its start, so only what stays the same while the phone is on may be used here.
     RegNode& dti = ensure(ensure(*system, u"Platform", false), u"DeviceTargetingInfo", false);
     if (!reg_value(dti, u"PhoneFriendlyName")) set_sz(dti, u"PhoneFriendlyName", u"Windows phone");
     auto android_prop = [](const char* name) -> std::string {
@@ -1959,24 +1959,6 @@ static void mount_all() {
         (void)name;
 #endif
         return {};
-    };
-    auto first_csv = [](const std::string& raw, bool join_all) -> std::string {
-        std::string out;
-        size_t pos = 0;
-        while (pos <= raw.size()) {
-            size_t comma = raw.find(',', pos);
-            std::string tok = raw.substr(pos, comma == std::string::npos ? std::string::npos : comma - pos);
-            while (!tok.empty() && tok.front() == ' ') tok.erase(tok.begin());
-            while (!tok.empty() && tok.back() == ' ') tok.pop_back();
-            if (!tok.empty()) {
-                if (!join_all) return tok;
-                if (!out.empty()) out += ", ";
-                out += tok;
-            }
-            if (comma == std::string::npos) break;
-            pos = comma + 1;
-        }
-        return out;
     };
     auto pick = [&](std::initializer_list<const char*> props, const char* fallback) -> std::u16string {
         for (const char* p : props) {
@@ -1998,9 +1980,6 @@ static void mount_all() {
         std::string rev = android_prop("ro.revision");
         if (!rev.empty() && rev != "0") hw_rev = rev;
     }
-    const std::string op_alpha = first_csv(android_prop("gsm.operator.alpha"), true);
-    const std::string op_sim_alpha = first_csv(android_prop("gsm.sim.operator.alpha"), true);
-    const std::string op_num = first_csv(android_prop("gsm.operator.numeric"), false);
     const std::pair<const char16_t*, std::u16string> dti_values[] = {
         {u"PhoneManufacturer", widen(!mfr.empty() ? mfr : "MicrosoftMDG")},
         {u"PhoneManufacturerDisplayName", widen(!brand.empty() ? brand : (!mfr.empty() ? mfr : "Microsoft"))},
@@ -2012,10 +1991,13 @@ static void mount_all() {
         {u"PhoneBootLoaderVersion", pick({"ro.bootloader", "ro.build.version.incremental"}, "1.0.0.0")},
         {u"PhoneRadioSoftwareRevision", pick({"gsm.version.baseband"}, "1.0.0.0")},
         {u"PhoneRadioHardwareRevision", pick({"ro.soc.model", "ro.hardware"}, "1.0.0.0")},
-        {u"PhoneSOCVersion", pick({"ro.soc.model", "ro.hardware"}, "8992")},
+        // Not the real one: Media Foundation, the shell and Settings compare it with a list of the chips of Windows phones
+        // (8992, 8994, 8996...), and with any other they take features away.
+        {u"PhoneSOCVersion", u"8992"},
         {u"PhoneROMVersion", u"10.0.15254.603"},
-        {u"PhoneMobileOperatorName", widen(!op_num.empty() ? op_num : "000-88")},
-        {u"PhoneMobileOperatorDisplayName", widen(!op_alpha.empty() ? op_alpha : (!op_sim_alpha.empty() ? op_sim_alpha : "Open Market"))},
+        // Whom the phone was sold by, not the network it is in: updates and telemetry read it.
+        {u"PhoneMobileOperatorName", u"000-88"},
+        {u"PhoneMobileOperatorDisplayName", u"Open Market"},
     };
     for (const auto& [k, v] : dti_values) set_sz(dti, k, v.c_str());
     // 4. Remove the Windows Phone sideloaded/unsigned app count limit (MaxUnsignedApp).

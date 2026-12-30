@@ -113,7 +113,7 @@ bool add_drive(const std::string& spec) {
     while (v.host.size() > 1 && v.host.back() == '/') v.host.pop_back();
     if (char real[PATH_MAX]; realpath(v.host.c_str(), real)) v.host = real;
     for (Volume& o : g_volumes)
-        if (o.letter == v.letter) return false;
+        if (o.letter == v.letter || o.alias == v.letter) return false;
     g_volumes.push_back(v);
     return true;
 }
