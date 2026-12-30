@@ -11,6 +11,8 @@ import android.os.SystemClock
 import android.system.OsConstants
 import android.text.format.Formatter
 import android.util.Log
+import android.view.WindowInsets
+import android.view.WindowManager
 import android.widget.Toast
 import kotlin.math.ceil
 
@@ -40,23 +42,30 @@ class Session private constructor(private val context: Context) : Link.Listener 
     val windows = Windows(context)
     /** Highest refresh rate reported by the active Android display, updated by MainActivity. */
     @Volatile var displayMaxRefreshRate: Int = 60
-    /** Physical portrait display dimensions and top status-bar/cutout inset, updated by MainActivity. */
-    @Volatile var displayWidth: Int = WIDTH
-    @Volatile var displayHeight: Int = HEIGHT
-    @Volatile var displayTopInset: Int = 0
     /** Resolution locked in for the current (or last started) Windows session. */
     @Volatile var sessionWidth: Int = WIDTH
         private set
     @Volatile var sessionHeight: Int = HEIGHT
         private set
+    /** Whether that session's Windows is as high as what is below Android's bar and the camera, and is shown there. */
+    var belowBars = false
+        private set
     fun targetRefreshRate(): Int = windows.effectiveRefreshRate(displayMaxRefreshRate)
-    fun targetResolution(): Pair<Int, Int> = resolveResolution(
-        native = windows.nativeResolution,
-        extendCutout = windows.extendIntoCutout,
-        physW = displayWidth,
-        physH = displayHeight,
-        topInset = displayTopInset,
-    )
+
+    /**
+     * The size of Windows' screen from the next start on. The display is asked each time: one that folds has two sizes.
+     * [by]: a page asks for itself, the app as a whole learns of a new size later than a page that is made again for it.
+     */
+    fun targetResolution(by: Context = context): Pair<Int, Int> {
+        if (!windows.nativeResolution) return WIDTH to HEIGHT
+        val display = by.getSystemService(WindowManager::class.java).maximumWindowMetrics
+        return resolveResolution(
+            extendCutout = windows.extendIntoCutout,
+            physW = display.bounds.width(),
+            physH = display.bounds.height(),
+            topInset = display.windowInsets.getInsetsIgnoringVisibility(WindowInsets.Type.statusBars() or WindowInsets.Type.displayCutout()).top,
+        )
+    }
     var state: State = State.Off
         private set
     /** The page that has set what is called here. */
@@ -380,6 +389,7 @@ class Session private constructor(private val context: Context) : Link.Listener 
         val (w, h) = targetResolution()
         sessionWidth = w
         sessionHeight = h
+        belowBars = windows.nativeResolution && !windows.extendIntoCutout
         become(State.Starting)
         val socket = "w10m.${android.os.Process.myPid()}.${System.nanoTime()}"
         val p = try {
@@ -503,9 +513,6 @@ class Session private constructor(private val context: Context) : Link.Listener 
     }
 
     fun stop() = stop(false)
-
-    /** Stops Windows (if running) and starts it again so new display or resolution settings apply. */
-    fun restart() = whenOff(::start)
 
     /** Stops Windows (if running), clears the AOT cache, and restarts to recompile all 32-bit files from scratch. */
     fun rebuildAot() {
@@ -632,15 +639,14 @@ class Session private constructor(private val context: Context) : Link.Listener 
         private const val MAX_DIMENSION = 3840
         private const val MIN_DIMENSION = 640
 
-        /** Resolves the virtual display size, keeping 1440x2560 as default and aligning native sizes to 4 px. */
+        /** The size of Windows' screen on a display of that size, upright and aligned to 4 px. */
         fun resolveResolution(
-            native: Boolean,
             extendCutout: Boolean,
             physW: Int,
             physH: Int,
             topInset: Int,
         ): Pair<Int, Int> {
-            if (!native || physW <= 0 || physH <= 0) return WIDTH to HEIGHT
+            if (physW <= 0 || physH <= 0) return WIDTH to HEIGHT
             val portraitW = minOf(physW, physH)
             val fullH = maxOf(physW, physH)
             val usableH = if (extendCutout) fullH else (fullH - topInset.coerceAtLeast(0))

@@ -130,10 +130,6 @@ class SettingsActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         session = Session.get(this)
-        windowManager.maximumWindowMetrics.bounds.let { b ->
-            session.displayWidth = minOf(b.width(), b.height())
-            session.displayHeight = maxOf(b.width(), b.height())
-        }
         updater = AppUpdater.get(this)
         updater.onAppStart()
         look = Look(this)
@@ -150,8 +146,6 @@ class SettingsActivity : Activity() {
             addView(foot, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
             setOnApplyWindowInsetsListener { _, insets ->
                 val bars = insets.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout())
-                session.displayTopInset = insets.getInsetsIgnoringVisibility(WindowInsets.Type.statusBars() or WindowInsets.Type.displayCutout()).top
-                if (::resolutionValue.isInitialized) updateResolutionLabel()
                 frame.setPadding(bars.left, bars.top, bars.right, 0)
                 foot.setPadding(bars.left + epx(12), 0, bars.right + epx(12), bars.bottom)
                 insets
@@ -399,7 +393,7 @@ class SettingsActivity : Activity() {
                 if (session.windows.extendIntoCutout != on) {
                     session.windows.extendIntoCutout = on
                     updateResolutionLabel()
-                    if (session.windows.nativeResolution) askRestartForDisplay()
+                    askRestartForDisplay()
                 }
             }
             heading(R.string.settings_performance)
@@ -541,7 +535,7 @@ class SettingsActivity : Activity() {
     }
 
     private fun updateResolutionLabel() {
-        val (w, h) = session.targetResolution()
+        val (w, h) = session.targetResolution(this)
         resolutionValue.text = if (session.windows.nativeResolution) {
             getString(R.string.display_resolution_native, w, h)
         } else {
@@ -550,17 +544,8 @@ class SettingsActivity : Activity() {
     }
 
     private fun askRestartForDisplay() {
-        if (!session.on) return
-        Ask(
-            this,
-            getString(R.string.display_restart_title),
-            getString(R.string.display_restart_message),
-            R.string.display_restart_now,
-            R.string.display_restart_later,
-        ) {
-            session.restart()
-            openWindows()
-        }.show()
+        val same = session.targetResolution(this) == session.sessionWidth to session.sessionHeight
+        if (session.state == Session.State.Running && !session.settingUp && !same) askPower(restart = true, why = getString(R.string.display_restart_message))
     }
 
     private fun updateAotSummary() {
@@ -829,7 +814,7 @@ class SettingsActivity : Activity() {
     /** What it means to stop Windows now. */
     private fun warning() = getString(if (session.settingUp) R.string.image_ask_setting_up else R.string.image_ask_running)
 
-    private fun askPower(restart: Boolean) {
+    private fun askPower(restart: Boolean, why: String? = null) {
         val current = session.link ?: return
         val message = when {
             restart -> R.string.restart_confirm
@@ -838,7 +823,7 @@ class SettingsActivity : Activity() {
         }
         Ask(
             this, getString(if (restart) R.string.restart_title else R.string.turn_off_title),
-            getString(message), if (restart) R.string.restart else R.string.turn_off,
+            listOfNotNull(why, getString(message)).joinToString("\n\n"), if (restart) R.string.restart else R.string.turn_off,
         ) {
             if (session.confirmPower(current, restart)) openWindows()
         }.show()

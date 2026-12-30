@@ -54,10 +54,6 @@ class MainActivity : Activity() {
         session = Session.get(this)
         updater = AppUpdater.get(this)
         updater.onAppStart()
-        windowManager.maximumWindowMetrics.bounds.let { b ->
-            session.displayWidth = minOf(b.width(), b.height())
-            session.displayHeight = maxOf(b.width(), b.height())
-        }
 
         screen = Screen(this)
         viewport = FrameLayout(this).apply {
@@ -68,7 +64,6 @@ class MainActivity : Activity() {
             addView(viewport, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
             setOnApplyWindowInsetsListener { _, insets ->
                 bars = insets.getInsetsIgnoringVisibility(WindowInsets.Type.statusBars() or WindowInsets.Type.displayCutout()).top
-                session.displayTopInset = bars
                 placeMenu()
                 insets
             }
@@ -77,7 +72,6 @@ class MainActivity : Activity() {
         setContentView(root)
         pages()
         window.insetsController?.systemBarsBehavior = WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
-        applyCutoutMode()
 
         session.page = this
         screen.onSeen = { yes ->
@@ -156,33 +150,18 @@ class MainActivity : Activity() {
     private fun placeMenu() {
         val windows = session.state == Session.State.Running
         val onBlack = black.visibility == View.VISIBLE
-        val topOffset = if (windows && !session.windows.extendIntoCutout) bars else 0
-        if (viewport.paddingTop != topOffset) {
-            viewport.setPadding(0, topOffset, 0, 0)
-        }
-        val free = (root.height - topOffset - screen.height) / 2
+        val top = if (session.belowBars) bars else 0
+        if (viewport.paddingTop != top) viewport.setPadding(0, top, 0, 0)
+        val free = (root.height - top - screen.height) / 2
         val beside = free >= look.epx(40)
         // Below the camera, if that is in the corner's height and there is room.
-        val menuY = (if (!windows) bars else if (beside) topOffset + maxOf((free - look.epx(48)) / 2, if (topOffset == 0) minOf(bars, free - look.epx(48)) else 0) else topOffset).toFloat()
+        val menuY = (if (!windows) bars else top + (if (beside) maxOf((free - look.epx(48)) / 2, minOf(bars - top, free - look.epx(48))) else 0)).toFloat()
         menu.translationY = menuY
         fpsBadge.translationY = menuY
         // It is white on black there, whatever Windows' colours are: what is beside Windows' screen is black.
         menu.imageTintList = ColorStateList.valueOf(if (onBlack) Color.WHITE else if (!windows) look.fore else if (beside) 0xBFFFFFFF.toInt() else Color.WHITE)
         menu.background = look.pressed(ColorDrawable(if (windows && !beside) 0x66000000 else 0), if (windows || onBlack) 0x33FFFFFF else look.part(0.2f))
         menu.alpha = if (windows && !beside) 0.5f else 1f
-    }
-
-    /** Configures whether the window may draw into the camera cutout / status bar area. */
-    private fun applyCutoutMode() {
-        val mode = if (session.windows.extendIntoCutout) {
-            if (Build.VERSION.SDK_INT >= 30) WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
-            else WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
-        } else {
-            WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_DEFAULT
-        }
-        if (window.attributes.layoutInDisplayCutoutMode != mode) {
-            window.attributes = window.attributes.apply { layoutInDisplayCutoutMode = mode }
-        }
     }
 
     /** The picture has its surface. Android takes it away when nothing of the page is to be seen any more, not for a question over it. */
@@ -212,11 +191,9 @@ class MainActivity : Activity() {
     override fun onResume() {
         super.onResume()
         resumed = true
-        applyCutoutMode()
         session.wifi.returned()
         applyDisplayRefreshRate()
         updateFpsHud()
-        placeMenu()
         guide.look()
         askForCamera()
         askForMicrophone()
@@ -435,7 +412,6 @@ class MainActivity : Activity() {
         if (!fullscreen) panel.show(s)
         menu.visibility = if (closing) View.GONE else View.VISIBLE
         Look.dress(this, light = look.colors.light && !fullscreen)
-        applyCutoutMode()
         if (fullscreen || s == Session.State.Starting) screen.setResolution(session.sessionWidth, session.sessionHeight)
         window.insetsController?.apply { if (fullscreen) hide(WindowInsets.Type.systemBars()) else show(WindowInsets.Type.systemBars()) }
         placeMenu()

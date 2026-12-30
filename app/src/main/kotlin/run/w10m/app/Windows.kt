@@ -85,7 +85,7 @@ class Windows(private val context: Context) {
         get() = choices.getBoolean("native_resolution", false)
         set(on) = choices.edit().putBoolean("native_resolution", on).apply()
 
-    /** Whether to extend the Windows viewport edge-to-edge into the status bar and camera cutout. */
+    /** Whether Windows at the device's own resolution also gets the height of the status bar and camera cutout. */
     var extendIntoCutout: Boolean
         get() = choices.getBoolean("extend_into_cutout", false)
         set(on) = choices.edit().putBoolean("extend_into_cutout", on).apply()
