@@ -1,7 +1,8 @@
 // What Windows says of the processor: no more than there is (on the VM both that are looked for: 30 AES and SHA, 31 CRC32), and
 // nothing that Windows of this build does not know (from 32 on). And what it says of the memory that is built in, from the
 // tables of the firmware (Settings, About), and of a network adapter to a program without rights. And since when it runs: the same
-// for everybody each time, as programs find a process by its id and the time it was started at.
+// for everybody each time, as programs find a process by its id and the time it was started at. And of the memory's nodes: one, also to
+// who has room for the number only.
 // link: ntdll.dll kernelbase.dll
 #include "test.h"
 
@@ -13,6 +14,8 @@ IMPORT u32 EnumSystemFirmwareTables(u32, void*, u32);
 IMPORT i32 NtQuerySystemInformation(u32, void*, u32, u32*);
 IMPORT i32 NtQueryInformationProcess(HANDLE, u32, void*, u32, u32*);
 IMPORT u32 GetCurrentProcessId(void);
+IMPORT int GetNumaHighestNodeNumber(u32*);
+IMPORT int GetNumaNodeProcessorMaskEx(u16, void*);
 IMPORT u32 GetModuleFileNameW(void*, u16*, u32);
 IMPORT u32 WaitForSingleObject(HANDLE, u32);
 IMPORT int GetExitCodeProcess(HANDLE, u32*);
@@ -79,6 +82,30 @@ static void adapter(void) {
     say("  no room: %d, error %d, %s\n", ok, GetLastError(), b[10] == 0xCC ? "nothing behind it" : "WRITTEN BEHIND IT");
 }
 
+// SystemNumaProcessorMap and SystemNumaAvailableMemory: {highest node, 0, an entry of 16 or 8 bytes for each node}.
+static void nodes(void) {
+    static const u32 room[] = {0, 3, 4, 8, 0x10, 0x18, 0x408};
+    static u8 b[0x410] __attribute__((aligned(8)));
+    u32 highest = 77;
+    struct { u64 mask; u16 group, rest[3]; } a = {0, 7};
+    i32 ok = GetNumaHighestNodeNumber(&highest);
+    say("nodes: %d, the highest %d", ok, highest);
+    ok = GetNumaNodeProcessorMaskEx(0, &a);
+    say("; processors of the first: %d, %s, group %d\n", ok, a.mask ? "some" : "NONE", a.group);
+    for (u32 c = 0x37; c <= 0x3C; c += 5) {
+        say("  class %x:", c);
+        for (u32 i = 0; i < sizeof room / sizeof *room; ++i) {
+            memset(b, 0xCC, sizeof b);
+            u32 n = 0x77, end = sizeof b;
+            const i32 s = NtQuerySystemInformation(c, b, room[i], &n);
+            while (end && b[end - 1] == 0xCC) --end;
+            say(" %x: %x %x%s%s", room[i], s, n, end > room[i] ? " WRITTEN BEHIND IT" : "", s >= 0 && *(u32*)b ? " MORE THAN ONE" : "");
+            if (n > 8) say(" %s", *(u64*)(b + 8) && *(u64*)(b + 8) != 0xCCCCCCCCCCCCCCCC ? "entry" : "NO ENTRY");
+            say(i + 1 < sizeof room / sizeof *room ? "," : "\n");
+        }
+    }
+}
+
 static u64 started_at(void) {
     u64 t[6] = {0};  // {boot time, time, time zone, ...}
     NtQuerySystemInformation(3, t, sizeof t, 0);
@@ -129,6 +156,7 @@ void start(void) {
     say("\n");
     memory();
     adapter();
+    nodes();
     times();
     ExitProcess(0);
 }
