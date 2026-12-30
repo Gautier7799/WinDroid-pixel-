@@ -136,6 +136,16 @@ bool host_process(int pid, HostProcess& out, bool with_threads) {
     return true;
 }
 
+bool host_thread(int pid, u64 win_tid, HostThread& out) {
+    if (win_tid < 4) return false;
+    const int tid = static_cast<int>((win_tid - 4) / 8);
+    char state;
+    u64 g[53] = {};
+    if (!tid || !stat_fields(slurpf("/proc/%d/task/%d/stat", pid, tid), state, g)) return false;
+    out = {win_tid, ticks(g[14]), ticks(g[15]), created_at(g[22]), state == 'R'};
+    return true;
+}
+
 PhoneMemory phone_memory() {
     static const char* const other = std::getenv("POCKETNT_MEMINFO");
     unsigned long long total = 0, available = 0, cached = 0, swap = 0, swap_free = 0;  // kB

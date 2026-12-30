@@ -70,6 +70,9 @@
     <string name="aot_confirm_title">重新预编译 32 位系统库？</string>
     <string name="aot_confirm_message">将重启 Windows、清空现有缓存并从头重新编译所有 32 位 DLL/EXE 文件。需要几分钟和最多 15 GB 存储空间。</string>
     <string name="aot_confirm_action">立即编译</string>
+    <string name="sensors">传感器</string>
+    <string name="share_sensors">与 Windows 共享手机传感器</string>
+    <string name="share_sensors_about">Windows 在前台并获得焦点时，应用可按需读取运动、方向、光线、气压和距离传感器。开启后需重启 Windows。关闭后立即停止共享。</string>
     <string name="verbose_log">详细内核日志</string>
     <string name="verbose_log_about">输出详细日志（会降低性能，下次启动时生效）</string>
     <string name="turn_off">关机</string>
@@ -344,4 +347,14 @@
     <string name="installer_unknown_package">不支持的文件类型，请选择 .appx、.appxbundle、.msix、.msixbundle、.xap、.cer 或 .zip 文件。</string>
     <string name="installer_dep_badge">依赖</string>
     <string name="installer_cert_badge">证书</string>
+
+    <!-- Display Resolution & Cutout -->
+    <string name="settings_display">显示</string>
+    <string name="display_resolution_default">下次启动：%1$d × %2$d（默认 16:9）</string>
+    <string name="display_resolution_native">下次启动：%1$d × %2$d（原生分辨率）</string>
+    <string name="native_resolution">使用设备原生分辨率</string>
+    <string name="native_resolution_about">实验性功能。Windows 10 Mobile 专为 16:9（1440×2560）设计，使用原生比例可能会导致开始屏幕或系统界面缩放及布局异常。下次启动时生效。</string>
+    <string name="extend_cutout">延伸至状态栏与挖孔区域</string>
+    <string name="extend_cutout_about">仅在使用原生分辨率时有效。关闭时（默认），Windows 显示在状态栏和挖孔下方；开启时，Windows 使用整个屏幕高度，部分内容可能被摄像头遮挡。</string>
+    <string name="display_restart_message">新分辨率将在下次启动 Windows 时生效。</string>
 </resources>
