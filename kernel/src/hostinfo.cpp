@@ -60,7 +60,7 @@ u64 number_after(const std::string& s, const char* name) {
 }
 
 u64 created_at(u64 start_ticks) {
-    return system_time_100ns() - interrupt_time_100ns() + ticks(start_ticks);
+    return boot_time_100ns() + ticks(start_ticks);
 }
 
 }  // namespace

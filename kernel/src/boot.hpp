@@ -40,6 +40,8 @@ std::vector<u8> default_activation_context(const std::u16string& program, u64 ba
 std::shared_ptr<Section> open_image_section(const std::u16string& nt_path, NTSTATUS& status);
 u64 system_time_100ns();
 u64 interrupt_time_100ns();
+// Cached boot epoch (1601-based 100 ns) so ProcessTimes.CreationTime and SystemProcessInformation.CreateTime match bit-for-bit.
+u64 boot_time_100ns();
 // In the session's host: keeps the time that programs read from memory. busy: something is going on.
 [[noreturn]] void keep_time(const std::atomic<bool>& busy);
 

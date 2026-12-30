@@ -68,7 +68,7 @@ static NTSTATUS process_list(u64 buf, u32 len, u32* ret, bool extended) {
     for (const ke::StandIn& s : ke::stand_ins) {
         Entry e{s.name, s.pid, s.parent, {}};
         e.session = s.session;
-        e.host.created = system_time_100ns() - interrupt_time_100ns();
+        e.host.created = boot_time_100ns();
         e.host.threads.push_back({s.pid + 4, 0, 0, e.host.created, false});
         all.push_back(std::move(e));
     }
@@ -178,7 +178,7 @@ static NTSTATUS system_info(u32 cls, u64 buf, u32 len, u32* ret) {
                 u64 BootTimeBias, SleepTimeBias;
             } t{};
             t.CurrentTime = system_time_100ns();
-            t.BootTime = t.CurrentTime - interrupt_time_100ns();
+            t.BootTime = boot_time_100ns();
             timezone_follow();
             t.TimeZoneBias = static_cast<u64>(timezone_bias(t.TimeZoneId));
             return put_fixed(buf, len, ret, t);
