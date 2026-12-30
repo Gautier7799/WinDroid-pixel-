@@ -422,7 +422,7 @@ class SettingsActivity : Activity() {
 
     private fun addArchitectureInfo(parent: LinearLayout) {
         val uname = runCatching { Os.uname() }.getOrNull()
-        val machine = uname?.machine ?: System.getProperty("os.arch").orEmpty().ifBlank { "unknown" }
+        val machine = uname?.machine ?: System.getProperty("os.arch").orEmpty()
         val kernel = uname?.release?.substringBefore('-') ?: System.getProperty("os.version").orEmpty()
         val soc = if (Build.VERSION.SDK_INT >= 31 && Build.SOC_MODEL.isNotBlank() && Build.SOC_MODEL != Build.UNKNOWN) {
             Build.SOC_MODEL
@@ -433,7 +433,7 @@ class SettingsActivity : Activity() {
         val abi64 = Build.SUPPORTED_64_BIT_ABIS.joinToString(", ")
         val abi32 = Build.SUPPORTED_32_BIT_ABIS.joinToString(", ")
 
-        val cpuSummary = "$soc · $machine · ${cores} cores"
+        val cpuSummary = listOf(soc, machine, getString(R.string.arch_cores, cores)).filter { it.isNotBlank() }.joinToString(" · ")
         val osSummary = if (kernel.isNotBlank()) {
             "Android ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT}) · Linux $kernel"
         } else {

@@ -366,6 +366,7 @@
     <!-- Host CPU & OS architecture -->
     <string name="settings_arch">CPU 与系统架构</string>
     <string name="arch_cpu_label">处理器</string>
+    <string name="arch_cores">%1$d 核</string>
     <string name="arch_os_label">系统与内核</string>
     <string name="arch_abi64_label">64 位 ABI</string>
     <string name="arch_abi32_label">32 位 ABI</string>

@@ -847,6 +847,8 @@ class Windows(private val context: Context) {
         val code = process.waitFor()
         if (skipped()) {
             Log.i(Session.TAG, "AOT pre-compilation skipped by user (exit $code)")
+            // The files that it was writing: the next pass would remove them, but after a skip there may be none for long.
+            File(files, "c.aot").listFiles { f -> f.name.startsWith("new.") }?.forEach { it.delete() }
             return
         }
         if (code == 0) {
@@ -861,7 +863,9 @@ class Windows(private val context: Context) {
     fun appInstallStamp(): String {
         val dirs = listOf(
             File(drive, "Data/PROGRAMS"),
+            File(drive, "Data/PROGRAMS/WINDOWSAPPS"),
             File(drive, "Data/Programs"),
+            File(drive, "Data/Programs/WindowsApps"),
             File(drive, "Programs"),
             File(drive, "WPSystem"),
             File(drive, "AppInstall"),
