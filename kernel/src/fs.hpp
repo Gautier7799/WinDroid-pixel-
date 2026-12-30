@@ -21,6 +21,7 @@ const std::string& fs_root();
 
 struct Volume {
     char16_t letter;       // 0: it has none
+    char16_t alias;        // 0: none; on W10M, Data is mounted at C:\Data and also aliased as U: for StorSvc
     u32 number;            // of \Device\HarddiskVolume, and the end of the volume's name; on the disk also the partition's
     std::string host;      // its directory, without a slash at the end
     std::u16string label;  // on the disk also the partition's name

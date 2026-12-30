@@ -31,16 +31,17 @@ constexpr Guid made_up(u32 number) { return {0x00, 0x54, 0x4E, 0x50, 0, 0, 0, 0,
 struct Partition {
     const char16_t* name;
     char16_t letter;
+    char16_t alias;
     u64 size;
     Guid id;
 };
 // The ids of three partitions are the same on all phones: the boot configuration and UpdateAPI.dll have them.
 constexpr Partition kLayout[] = {
-    {u"DPP", 0, 8 * kMiB, made_up(1)},
-    {u"EFIESP", 0, 64 * kMiB, {0x0a, 0x04, 0x83, 0x81, 0x44, 0x8b, 0x92, 0x45, 0x92, 0xf7, 0xc6, 0xd9, 0xee, 0x05, 0x60, 0xf7}},
-    {u"MainOS", u'C', 8192 * kMiB, {0xe2, 0x8c, 0x6b, 0xa7, 0x87, 0x01, 0x13, 0x4c, 0x8f, 0xca, 0x86, 0x51, 0xc9, 0xb0, 0x62, 0x0a}},
-    {u"MMOS", 0, 64 * kMiB, {0x57, 0x75, 0xa4, 0x27, 0x43, 0x82, 0x8e, 0x4c, 0x9d, 0x30, 0x84, 0x68, 0x44, 0xc2, 0x9c, 0x52}},
-    {u"Data", 0, 0, made_up(5)}};
+    {u"DPP", 0, 0, 8 * kMiB, made_up(1)},
+    {u"EFIESP", 0, 0, 64 * kMiB, {0x0a, 0x04, 0x83, 0x81, 0x44, 0x8b, 0x92, 0x45, 0x92, 0xf7, 0xc6, 0xd9, 0xee, 0x05, 0x60, 0xf7}},
+    {u"MainOS", u'C', 0, 8192 * kMiB, {0xe2, 0x8c, 0x6b, 0xa7, 0x87, 0x01, 0x13, 0x4c, 0x8f, 0xca, 0x86, 0x51, 0xc9, 0xb0, 0x62, 0x0a}},
+    {u"MMOS", 0, 0, 64 * kMiB, {0x57, 0x75, 0xa4, 0x27, 0x43, 0x82, 0x8e, 0x4c, 0x9d, 0x30, 0x84, 0x68, 0x44, 0xc2, 0x9c, 0x52}},
+    {u"Data", 0, u'U', 0, made_up(5)}};
 
 void fs_init(const std::string& root, bool host_drive) {
     g_root = root;
@@ -53,13 +54,13 @@ void fs_init(const std::string& root, bool host_drive) {
     for (const Partition& p : kLayout) {
         const std::u16string name = p.name, mount = p.letter ? std::u16string{p.letter, u':'} : u"C:\\" + name;
         const u64 size = p.size ? p.size : rest;
-        disk.push_back({p.letter, static_cast<u32>(disk.size() + 1), p.letter ? g_root : g_root + "/" + narrow(name), name, false,
+        disk.push_back({p.letter, p.alias, static_cast<u32>(disk.size() + 1), p.letter ? g_root : g_root + "/" + narrow(name), name, false,
                         p.letter != 0, mount, p.id, at, size});
         at += size;
     }
     g_volumes.insert(g_volumes.begin(), disk.begin(), disk.end());
     if (!host_drive) return;
-    g_volumes.push_back({u'Z', 9, "", u"Android", false, true, u"Z:", made_up(9)});  // has everything, and comes last
+    g_volumes.push_back({u'Z', 0, 9, "", u"Android", false, true, u"Z:", made_up(9)});  // has everything, and comes last
     // Not among the drives where nobody may list it, nor for who gives drives of their own.
     if (access("/", R_OK) != 0 || g_volumes.size() > disk.size() + 1) g_volumes.back().listed = false;
 }
@@ -89,6 +90,7 @@ std::u16string Volume::interface_name() const {
 std::vector<std::u16string> Volume::links() const {
     std::vector<std::u16string> l;
     if (letter) l.push_back(mount);
+    if (alias) l.push_back(std::u16string{alias, u':'});
     l.push_back(name());
     if (size) {
         l.push_back(interface_name());
@@ -102,7 +104,7 @@ const std::vector<Volume>& volumes() { return g_volumes; }
 bool add_drive(const std::string& spec) {
     if (spec.size() < 3 || spec[1] != '=' || spec[0] < 'D' || spec[0] > 'Y' || g_volumes.size() >= 3) return false;
     const char16_t letter = static_cast<char16_t>(spec[0]);
-    Volume v{letter, static_cast<u32>(g_volumes.size() + 6), spec.substr(2), u"", true, true, {letter, u':'}, {}};
+    Volume v{letter, 0, static_cast<u32>(g_volumes.size() + 6), spec.substr(2), u"", true, true, {letter, u':'}, {}};
     v.guid = made_up(v.number);
     if (const size_t at = v.host.find('='); at != std::string::npos) {
         v.label = widen(v.host.substr(at + 1));
@@ -111,7 +113,7 @@ bool add_drive(const std::string& spec) {
     while (v.host.size() > 1 && v.host.back() == '/') v.host.pop_back();
     if (char real[PATH_MAX]; realpath(v.host.c_str(), real)) v.host = real;
     for (Volume& o : g_volumes)
-        if (o.letter == v.letter) return false;
+        if (o.letter == v.letter || o.alias == v.letter) return false;
     g_volumes.push_back(v);
     return true;
 }
@@ -156,9 +158,15 @@ static bool names(const std::u16string& s, const std::u16string& prefix) {
 std::u16string device_path(const std::u16string& path) {
     const std::u16string dos = path.compare(0, 4, u"\\??\\") == 0 ? path.substr(4) : path;
     const Volume* best = nullptr;
-    for (auto& v : g_volumes)
-        if (names(dos, v.mount) && (!best || v.mount.size() > best->mount.size())) best = &v;
-    return best ? best->device() + dos.substr(best->mount.size()) : path;
+    size_t best_len = 0;
+    for (auto& v : g_volumes) {
+        if (names(dos, v.mount) && v.mount.size() > best_len) best = &v, best_len = v.mount.size();
+        if (v.alias) {
+            const std::u16string a{v.alias, u':'};
+            if (names(dos, a) && a.size() > best_len) best = &v, best_len = a.size();
+        }
+    }
+    return best ? best->device() + dos.substr(best_len) : path;
 }
 
 const std::string& fs_root() { return g_root; }
@@ -333,6 +341,7 @@ NTSTATUS resolve_nt_path(const std::u16string& nt_in, ResolvedPath& out) {
         for (auto& v : g_volumes) {
             if (drive) {
                 if (v.letter && names(rest, v.mount)) take(v, rest, v.mount.size());
+                else if (v.alias && names(rest, std::u16string{v.alias, u':'})) take(v, rest, 2);
             } else {
                 for (const std::u16string& link : v.links())
                     if (names(rest, link)) take(v, rest, link.size());

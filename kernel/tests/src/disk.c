@@ -13,6 +13,8 @@ IMPORT u32 GetFinalPathNameByHandleW(HANDLE, u16*, u32, u32);
 IMPORT u32 QueryDosDeviceW(const u16*, u16*, u32);
 IMPORT u32 GetDriveTypeW(const u16*);
 IMPORT u32 GetLogicalDrives(void);
+IMPORT int GetFileInformationByHandle(HANDLE, u32*);
+IMPORT int DeleteFileW(const u16*);
 IMPORT int CM_Get_Device_Interface_List_SizeW(u32*, const GUID*, const u16*, u32);
 IMPORT int CM_Get_Device_Interface_ListW(const GUID*, const u16*, u16*, u32, u32);
 
@@ -124,5 +126,24 @@ void start(void) {
     paths(L"C:\\Data\\Users\\Public");
     paths(L"C:\\Data");
     paths(L"\\\\?\\Volume{504e5400-0000-0000-0000-000000000005}\\Users");
+    // U:, the other name of the partition Data on a phone: the same files, and no drive more
+    n = QueryDosDeviceW(L"U:", text, 600);
+    say("U: is %S, drive type %d\n", n ? text : L"nothing", GetDriveTypeW(L"U:\\"));
+    ok = GetVolumeNameForVolumeMountPointW(L"U:\\", text, 600);
+    say("  volume: %d %S\n", ok, text);
+    paths(L"U:\\Users\\Public");
+    paths(L"U:\\..\\..\\Users");
+    static const u16 by_c[] = L"C:\\Data\\Users\\Public\\disk.tmp", by_u[] = L"U:\\Users\\Public\\disk.tmp";
+    h = CreateFileW(by_u, 0xC0000000, 0, 0, 2, 0, 0);  // nobody else may open it
+    say("  a new file by U:: %s\n", h != (HANDLE)-1 ? "made" : "NOT MADE");
+    HANDLE second = CreateFileW(by_c, 0x80000000, 7, 0, 3, 0, 0);
+    say("  by C: meanwhile: %s, error %d\n", second != (HANDLE)-1 ? "OPENED" : "not opened", GetLastError());
+    CloseHandle(h);
+    u32 one[13] = {0}, two[13] = {1};
+    GetFileInformationByHandle(h = open(by_c, 0, 0), one), CloseHandle(h);
+    GetFileInformationByHandle(h = open(by_u, 0, 0), two), CloseHandle(h);
+    say("  the file by both names: %s\n", one[7] == two[7] && one[11] == two[11] && one[12] == two[12] ? "the same" : "ANOTHER");
+    ok = DeleteFileW(by_c);
+    say("  deleted by C:: %d, by U: attributes %x\n", ok, GetFileAttributesW(by_u));
     ExitProcess(0);
 }

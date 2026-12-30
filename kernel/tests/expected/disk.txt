@@ -64,4 +64,20 @@ C:\Data
   \\?\Volume{504e5400-0000-0000-0000-000000000005}\Users
   \Device\HarddiskVolume5\Users
   on \\?\Volume{504e5400-0000-0000-0000-000000000005}\: Data 504e5435, attributes 2010
+U: is \Device\HarddiskVolume5, drive type 3
+  volume: 1 \\?\Volume{504e5400-0000-0000-0000-000000000005}\
+U:\Users\Public
+  \\?\C:\Data\Users\Public
+  \\?\Volume{504e5400-0000-0000-0000-000000000005}\Users\Public
+  \Device\HarddiskVolume5\Users\Public
+  on U:\: Data 504e5435, attributes 10
+U:\..\..\Users
+  \\?\C:\Data\Users
+  \\?\Volume{504e5400-0000-0000-0000-000000000005}\Users
+  \Device\HarddiskVolume5\Users
+  on U:\: Data 504e5435, attributes 2010
+  a new file by U:: made
+  by C: meanwhile: not opened, error 32
+  the file by both names: the same
+  deleted by C:: 1, by U: attributes ffffffff
 [exit 0]
