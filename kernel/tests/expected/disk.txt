@@ -80,4 +80,19 @@ U:\..\..\Users
   by C: meanwhile: not opened, error 32
   the file by both names: the same
   deleted by C:: 1, by U: attributes ffffffff
+superseded: 0, 0, 0 bytes
+  written by the handle: c0000022, 0 bytes
+  a view to write to: refused
+overwritten: 0, 3, 0 bytes
+  written by the handle: c0000022, 0 bytes
+  a view to write to: refused
+overwritten or made: 0, 3, 0 bytes
+  written by the handle: c0000022, 0 bytes
+  a view to write to: refused
+the same, to read: 0, 3, 0 bytes
+  written by the handle: c0000022, 0 bytes
+  a view to write to: refused
+a read-only one: c0000022, 5 bytes
+one in use: c0000043, 5 bytes
+none there: c0000034 0, 2
 [exit 0]

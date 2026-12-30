@@ -365,7 +365,13 @@ static NTSTATUS open_file(Call& c, u64 handle_out, u32 access, u64 attrs, u64 io
         return s;
     }
     if (replaces) {
-        if (s = set_file_size(fd, 0); !nt_success(s)) {
+        // This takes the right to write to the file (above), not one of the handle: Windows.Storage replaces .setting files
+        // with a handle that may only ask for attributes. Such a handle does not get to write by it, and what refuses that
+        // later, for sections too, is that its host file is only open to read. So another one empties the file.
+        const int emptied = wants_write(access) ? fd : ::open(rp.host.c_str(), O_WRONLY | O_CLOEXEC);
+        s = emptied < 0 ? errno_status(errno) : set_file_size(emptied, 0);
+        if (emptied >= 0 && emptied != fd) ::close(emptied);
+        if (!nt_success(s)) {
             ::close(fd);
             return s;
         }
