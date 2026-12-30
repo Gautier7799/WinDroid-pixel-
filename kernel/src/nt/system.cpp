@@ -249,25 +249,21 @@ static NTSTATUS system_info(u32 cls, u64 buf, u32 len, u32* ret) {
         }
         case 0x37:    // SystemNumaProcessorMap
         case 0x3C: {  // SystemNumaAvailableMemory
-            // Verified against W10M 10.0.15254 MSVCR110.dll / KernelBase!GetNumaHighestNodeNumber:
-            // callers pass an 8-byte buffer and check ReturnLength >= 4 for HighestNodeNumber.
-            constexpr u32 kMax = 0x408;
-            const u32 full = cls == 0x37 ? 0x18u : 0x10u;  // 8-byte header + node 0 entry
-            if (len < 4) {
-                if (ret) *ret = full;
-                return st::INFO_LENGTH_MISMATCH;
+            // {u32 HighestNodeNumber; u32; an entry for each node}: as many entries as there is room for, and there is one node.
+            // GetNumaHighestNodeNumber, with which the C++ runtime of 2012 starts, has room for none. The length is 4 then, also
+            // for a buffer of 8 bytes, and also when even the number has no room. [read in ntoskrnl.exe 10.0.15254]
+            if (ret) *ret = 4;
+            if (len < 4) return st::INFO_LENGTH_MISMATCH;
+            *gp<u32>(buf) = 0;
+            const u32 full = cls == 0x37 ? 0x18 : 0x10;
+            if (len < full) return st::SUCCESS;
+            if (cls == 0x37) {
+                const u64 affinity[2] = {g_config.cpus >= 64 ? ~0ull : (1ull << g_config.cpus) - 1, 0};  // GROUP_AFFINITY {Mask, Group 0}
+                std::memcpy(gp<void>(buf + 8), affinity, sizeof affinity);
+            } else {
+                *gp<u64>(buf + 8) = available_memory();
             }
-            std::memset(gp<void>(buf), 0, std::min(len, kMax));
-            *gp<u32>(buf) = 0;  // HighestNodeNumber: one node
-            if (len >= full) {
-                if (cls == 0x37) {
-                    const u64 mask = g_config.cpus >= 64 ? ~0ull : (1ull << g_config.cpus) - 1;
-                    *gp<u64>(buf + 8) = mask;  // GROUP_AFFINITY {Mask, Group 0}
-                } else {
-                    *gp<u64>(buf + 8) = available_memory();
-                }
-            }
-            if (ret) *ret = std::min(len, full);
+            if (ret) *ret = full;
             return st::SUCCESS;
         }
         case 0x3A:   // SystemRecommendedSharedDataAlignment
