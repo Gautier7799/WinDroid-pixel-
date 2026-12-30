@@ -38,6 +38,7 @@
 #include "vm.hpp"
 #include "wow/aot.hpp"
 #include "wow/wow.hpp"
+#include "nt/microphone.hpp"
 #include "nt/sound.hpp"
 
 namespace pn {
@@ -514,6 +515,7 @@ static void install_inherited(const BootSpec& spec) {
     if (!spec.child && windows_mobile()) wifi_init();
     if (!spec.child && windows_mobile()) haptics_init();
     if (g_config.phone_boot && !spec.child) sound_init();
+    if (g_config.phone_boot && !spec.child) microphone_init();
     power_init();
     timezone_init();
     update_timezone();

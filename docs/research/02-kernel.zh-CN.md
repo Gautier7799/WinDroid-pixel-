@@ -1348,7 +1348,7 @@ user32 只需要读其中一部分：句柄表、窗口、菜单、服务器信�
 
 ## 26. 声音（nt/sound.cpp、driver/speaker、crates/w10m-sound）
 
-微软的整套音频原样运行：程序 → AudioSes → Audiosrv → audiodg（混音、换算采样率、音量）→ 我们的端点插件 `pntspeaker.dll` → 共享内存 → 手机。只有输出；Windows 看到的录音设备是“没有”。
+微软的整套音频原样运行：程序 → AudioSes → Audiosrv → audiodg（混音、换算采样率、音量）→ 我们的端点插件 `pntspeaker.dll` → 共享内存 → 手机。录音走相反的方向（见下面的“录音”）。
 
 - **设备**：宿主启动时，如果盘上有 `System32\pntspeaker.dll` 和 `POCKETNT.APPS`，就报告 `ROOT\PNTSPEAKER\0000`，接口类 `9f2f7b66-…`（DEVINTERFACE_AUDIOENDPOINTPLUGIN）。Windows 由此建立端点 “Digital Output (Phone)”，48000 Hz、16 位、立体声。首次启动（还没有 APPS）没有声音设备，进程峰值因此不变。
 - **端点晚到时，别的进程怎样知道**：MMDevAPI 用 `EtwSendNotification`（类型 6）把“状态变为 ACTIVE”告诉其他进程；Audiosrv 里的 AudioSrvPolicyManager 只在 `OnDeviceStateChanged` 里收下新端点，它的 `OnDeviceAdded` 是空的【反汇编】。这条路以前从来没有通过：内核把包里 0x18 处的“登记号”留成发送方的 0，ntdll 的 `EtwDeliverDataBlock` 找不到这个登记，就不声不响地丢掉；现在写 -1（同一 GUID 的所有登记）。后果【观察】：端点第一次建立的那次启动里，Audiosrv 比端点早 85 毫秒以上时，每个程序都得到 88890008（格式不支持），9 次里有 4 次；改正之后，早 93、112、120 毫秒的都能播放。测试 `trace` 里有“程序对程序说话”的几行。
@@ -1376,16 +1376,29 @@ user32 只需要读其中一部分：句柄表、窗口、菜单、服务器信�
 - **音量**：-22.5 dB 是 Windows 手机的起始音量，“Media + Apps” 30 级中的第 15 级，每级 1.5 dB【观察】。在 App 里用音量键：第一次按只显示微软自己的音量条（没有声音时是 “Ringer + Notifications”），以后每按一次 1.5 dB，15 次之后是 0 dB；强制停止 App 再启动，仍然是 0 dB；静音时采样全是 0，再按一次恢复。所以不改 Windows 的起始值。【推断】起始值来自 AudioSrvPolicyManager.dll：映像的注册表里 `…\Audio\VolumeSettings` 是空的，端点音量是 0 dB。改变之后，Audiosrv 每一级都写 `VolumeSettings\Speaker\MediaPlusVolume`，是满幅的 32 位分数，0 dB 是 0xFFFFFFFF【实测，App 的注册表日志】；内核看到这个值，在共享内存里记下“是不是最大”，宿主靠它决定要不要发 `a +`。
 - **结束声音服务所在的宿主**（SIGKILL）【观察】：先结束 Audiosrv 的（LocalService 组），再结束 AudioEndpointBuilder 的（WPTCBNoNetwork 组），会话都继续；各约 80 秒之后再播放，3 秒的声音完整。其间大约一分钟没有声音：微软给这两个服务的设置是第一次 60 秒后、第二次 120 秒后重新启动，24 小时内第三次就不再启动【注册表】；第三次之后的情形没有测试过。
 - **会话结束**【观察，虚拟机，手机一侧由测试程序播放】：SIGTERM 之后 11 毫秒，SIGKILL 之后 1 毫秒，播放线程关闭了流；两次都没有留下任何进程。Android 更换输出设备时，流重新打开，四次都成功。
-- **32 位程序**【观察】：不需要在 SysArm32 里放任何我们的文件。播放 3 秒和 60 秒，丢 0 帧，重复 0 帧；录音设备同样是“没有”（80070490）。
+- **32 位程序**【观察】：不需要在 SysArm32 里放任何我们的文件。播放 3 秒和 60 秒，丢 0 帧，重复 0 帧。录音和 64 位程序一样。
 - 设备通知的登记：最忙的进程 7 个（上限 64），整个会话 20 个（上限 512）。
 - **经过 Android**【观察，虚拟机，App 播放，在 Android 混音器之后用 REMOTE_SUBMIX 录音】：60 秒，2880000 帧，丢 0 帧，重复 0 帧（开头 10 毫秒是 Windows 的渐强，不比较）；和按录音电平缩小后的原采样相比，最大差 0.52，也就是只有舍入。同一台虚拟机上有别的会话满载时，12 秒里丢过 2880 和 6048 帧。
 - **App 里的事件**【观察，虚拟机】：
   - 别的 App 要求“降低音量”：声音继续，降到 25 %（混音器之后测得 19.1 对 76.4），结束后恢复；短暂失去焦点：流关闭，之后自己回来；永久失去：停着，直到按音量键或开始新的声音；通话中没有声音，之后恢复。
-  - 按主页键：继续播放，丢 0 帧。Android 的媒体音量是 0：App 提示一次，音量键先交给 Android。
+  - 按主页键：继续播放，丢 0 帧。Android 的媒体音量是 0：App 不作提示（0.7.10-beta2 及以前每次启动提示一次），音量键先交给 Android。
   - 播放时结束 Windows 的宿主（SIGKILL 和 SIGTERM）：0.3 秒内流关闭，App 继续，显示“重试”，重试之后又有声音，没有残留的进程；三次启动和结束之后，App 的描述符数目不变（172）。
   - 关闭播放时 Android 的回调可能还来一次（Oboe 的源码里有说明），所以关闭之后内存的地址上换成一块空的内存，播放器的结构留着，每次启动 Windows 多用不到 1 KB 和 70 KB 地址空间。
   - 拔出耳机（ACTION_AUDIO_BECOMING_NOISY）：虚拟机里发不出这个广播，**没有测试过**。
 - 测试 `sound`：整个会话里，64 位和 32 位程序（`play`、`play32`）各播放 3 秒由程序自己生成的声音，`tests/sound.py` 逐帧比较 `POCKETNT_SOUND` 写下的内容；`speaker` 说有什么设备。盘上没有 pntspeaker.dll 时跳过。测试强行结束会话，会留下没做完的安装请求，所以遇到第 5 节的 pacmanserver（`WPTCBCritical`，C0000409）时再启动，最多两次，日志留在 `sound.first.log`、`sound.second.log`；其它任何原因都算失败。
+
+### 录音（nt/microphone.cpp、driver/microphone、crates/w10m-sound，0.7.10 起）
+
+Android 的 AAudio 输入 → 共享内存 → audiodg 里我们的端点插件 `pntmic.dll` → Audiosrv → 程序。
+
+- **端点**在 Windows 启动之前写进注册表（registry.cpp 的 `recording_endpoint`）：48000 Hz，立体声。按我们报告的设备，服务自己只会建立扬声器的端点。还必须有 `MMDevices\DataVersion`：没有它，
+  服务第一次启动时会删掉所有录音端点，再写上这个值。格式在 `{f19f064d…},0` 里是 16 位，其他地方是浮点；不这样就得到 `88890008` 或 `887c001e`。【实测】
+- **时钟**：引擎每 10 毫秒来一次，有一次拿不到数据就当作录音出错。Android 的声音是一批一批来的，所以 `pntmic.dll` 先攒 40 毫秒，再每次给一包 480 帧，没有数据时给静音。
+- **麦克风只在有程序录音时打开**，并且 Windows 的画面在前台、Android 的权限已经给了。内核用 `R <1|0>` 这一行告诉 App；每个连接的第一行带着共享内存。第一次录音时 Android 会询问，App 每次启动只问一次。
+  没有同意时程序录到的是静音，视频仍然能存下来。
+- **Media Foundation 的缓冲**从 10 毫秒改为 1 秒，见 09-camera.md 第 14 节。
+- **测试** `record.exe` 和 `record32.exe`（在 `sound` 里）：设了 `POCKETNT_MICROPHONE=steps` 时，内核产生带编号的帧，每批 1024 帧，每隔一批晚 5 毫秒；没有一帧丢失、重复或变成静音。【实测】
+- **没有测试**：没有 `microphone` 能力的应用，或者用户在 Windows 设置里说了不之后，Audiosrv 会不会拒绝。
 
 ## 27. 振动（nt/haptics.cpp）
 

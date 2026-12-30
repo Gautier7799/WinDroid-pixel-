@@ -327,7 +327,7 @@ AudioSes, AudioSrv, AudioEndpointBuilder, PhoneAudioSvc, audiodg) are all kept a
 The lowest layer uses Windows' own mechanism: we write an "audio endpoint plug-in", loaded by audiodg, which hands the mixed sound
 to the app through shared memory, and the app plays it with AAudio; the separate `pntsound` process is dropped.
 The Plug and Play part of the kernel (`nt/pnp.cpp`) has to be able to report this device; at present it always answers "no
-device". Output only: there is no recording device, and the app does not ask for the microphone permission.
+device". Output only at first; recording came with 0.7.10 (02 §26).
 `EnableProtectedAudioDG` stays as in the image (not set); programs that require a protected audio path get Windows' own refusal.
 The volume keys go to Windows while Windows' screen is in front. Android allows only 32 child processes for all apps together, so
 sound must not raise the peak of 28 at the first start.
@@ -350,7 +350,7 @@ code, not compared with a real phone].
 connection, and then again when it changes; the kernel ignores lines it does not know):
 `B level plugged charging` (without a battery the level is -1, and Windows gets "no battery" instead of 0%);
 `N type metered validated interface number` (the kernel reads the addresses itself, and informs Windows whenever the line
-changes);
+changes; the type is `none` too while Android lets the app into no network, for example with a VPN that must be on);
 `Z time zone` (follows Android while "Set time zone automatically" is on; once the user has chosen one in Windows, the user's
 choice counts). Windows cannot change the phone's clock.
 **Apps are not installed in advance (decided)**: it was once considered to put the result of a first start directly into the

@@ -3,6 +3,7 @@
 #include "registry_index.hpp"
 
 #include "nt/camera.hpp"
+#include "nt/video.hpp"
 #include "nt/colors.hpp"
 #include "nt/keywatch.hpp"
 #include "nt/nsi.hpp"
@@ -25,6 +26,7 @@
 #include "owner.hpp"
 #include "log.hpp"
 #include "thread.hpp"
+#include "nt/microphone.hpp"
 #include "nt/sound.hpp"
 #include "win32k/session.hpp"
 
@@ -1583,6 +1585,18 @@ NTSTATUS reg_set_value(RegNode& n, const std::u16string& name, u32 type, const u
     return st::SUCCESS;
 }
 
+std::shared_ptr<RegNode> reg_make(const std::u16string& path) {
+    std::shared_ptr<RegNode> n;
+    bool made;
+    for (size_t end = path.find(u'\\', std::size(u"\\REGISTRY\\MACHINE\\") - 1);; end = path.find(u'\\', end + 1)) {
+        if (!nt_success(reg_create(path.substr(0, end), 0, u"", n, made))) return nullptr;
+        if (end == path.npos) return n;
+    }
+}
+void reg_set_text(const std::shared_ptr<RegNode>& n, const std::u16string& name, const std::u16string& text, u32 type) {
+    if (n) reg_set_value(*n, name, type, reinterpret_cast<const u8*>(text.c_str()), text.size() * 2 + 2);
+}
+
 NTSTATUS reg_delete_value(RegNode& n, const std::u16string& name) {
     RegistryWriter lk;
     reg_load(n);
@@ -1660,6 +1674,74 @@ static void wifi_services(RegNode& machine, RegNode& control_set) {
     reg_set_value(ours, u"FailureActions", reg::REG_BINARY, reinterpret_cast<const u8*>(again), sizeof again);
 }
 
+// The endpoint of the microphone. AudioEndpointBuilder makes endpoints for devices with a plugin (nt/sound.cpp), but only
+// ones that play: it reads the direction for the name, and leaves the data flow at 0. So this one is there from the
+// beginning, with what it writes for the loudspeaker, and nt/microphone.cpp announces it as one of an earlier session.
+static void recording_endpoint(RegNode& machine) {
+    RegNode* all = &machine;
+    for (const char16_t* k : {u"SOFTWARE", u"Microsoft", u"Windows", u"CurrentVersion", u"MMDevices"}) all = &ensure(*all, k, false);
+    // The service writes this at its first start, and before that removes the endpoints that it finds.
+    set_sz(*all, u"DataVersion", u"10.0." + widen(std::to_string(g_config.build)));
+    all = &ensure(ensure(*all, u"Audio", false), u"Capture", false);
+    RegNode& endpoint = ensure(*all, microphone_plugin::kEndpoint, false);
+    set_dword(endpoint, u"DeviceState", 1);  // active
+    RegNode& p = ensure(endpoint, u"Properties", false);
+    const std::u16string id = std::u16string(u"{0.0.1.00000000}.") + microphone_plugin::kEndpoint;
+    set_sz(p, u"{a45c254e-df1c-4efd-8020-67d146a850e0},2", u"Microphone");
+    set_sz(p, u"{a45c254e-df1c-4efd-8020-67d146a850e0},24", u"ROOT");
+    set_sz(p, u"{b3f8fa53-0004-438e-9003-51a46e139bfc},2", u"{1}." + std::u16string(microphone_plugin::kDevice));
+    set_sz(p, u"{b3f8fa53-0004-438e-9003-51a46e139bfc},6", u"Phone");
+    set_sz(p, u"{259abffc-50a7-47ce-af08-68c9a7d73366},12", u"%windir%\\system32\\mmres.dll,-3014");
+    set_sz(p, u"{1da5d803-d492-4edd-8c23-e0c0ffee7f0e},8", u"{DFF21BE1-F70F-11D0-B917-00A0C9223196}");  // KSNODETYPE_MICROPHONE
+    set_sz(p, u"{9c119480-ddc2-4954-a150-5bd240d454ad},1", u"\\\\?\\SWD#MMDEVAPI#" + id + u"#{2eef81be-33fa-4800-9670-1cd474972c3f}");
+    set_sz(p, u"{9c119480-ddc2-4954-a150-5bd240d454ad},2", u"SWD\\MMDEVAPI\\" + id);
+    // The device with the plugin. The service removes an endpoint whose device it does not find.
+    std::u16string device = microphone_plugin::kDevice;
+    std::replace(device.begin(), device.end(), u'\\', u'#');
+    set_sz(p, u"{12d83bd7-cf12-46be-8540-812710d3021c},3", u"\\\\?\\" + device + u"#{9f2f7b66-65ac-4fa6-8ae4-123c78b89313}");
+    set_dword(p, u"{1da5d803-d492-4edd-8c23-e0c0ffee7f0e},0", 4);  // the form: Microphone
+    set_dword(p, u"{b3f8fa53-0004-438e-9003-51a46e139bfc},0", 1);
+    auto variant = [&](const char16_t* name, u32 type, std::initializer_list<u8> data) {  // as PROPVARIANTs are kept: type, 1, data
+        std::vector<u8> v = {static_cast<u8>(type), 0, 0, 0, 1, 0, 0, 0};
+        v.insert(v.end(), data);
+        reg_set_value(p, name, reg::REG_BINARY, v.data(), static_cast<u32>(v.size()));
+    };
+    constexpr u32 kBool = 0xB, kBlob = 0x41, kClass = 0x48;
+    variant(u"{12d83bd7-cf12-46be-8540-812710d3021c},1", kClass, {0x37, 0x4c, 0x1e, 0x8d, 0x92, 0x5a, 0x6b, 0x4f, 0xb3, 0x08, 0xe6, 0x4f, 0x21, 0x7c, 0x90, 0x5d});
+    variant(u"{b3f8fa53-0004-438e-9003-51a46e139bfc},24", kBool, {0xff, 0xff, 0, 0});
+    variant(u"{b3f8fa53-0004-438e-9003-51a46e139bfc},27", kBool, {0, 0, 0, 0});
+    variant(u"{e4870e26-3cc5-4cd2-ba46-ca0a9a70ed04},1", kBlob, {0xa0, 0x86, 1, 0, 0, 0, 0, 0});  // a period of 10 ms
+    // When it was last connected, a SYSTEMTIME: today. Without one it cannot become the default device.
+    const time_t now = time(nullptr);
+    tm day;
+    gmtime_r(&now, &day);
+    const u32 year = static_cast<u32>(day.tm_year) + 1900;
+    variant(u"{b3f8fa53-0004-438e-9003-51a46e139bfc},15", kBlob,
+            {static_cast<u8>(year), static_cast<u8>(year >> 8), static_cast<u8>(day.tm_mon + 1), 0, static_cast<u8>(day.tm_wday), 0,
+             static_cast<u8>(day.tm_mday), 0, 0, 0, 0, 0, 0, 0, 0, 0});
+    // WAVEFORMATEXTENSIBLE, 48000 Hz, stereo: what the plugin gives (16 bits), and what the engine makes of it (float). Of all,
+    // and with the modes DEFAULT (2) and RAW (3), of which a recording endpoint has the second. If one is missing Audiosrv asks
+    // the hardware's topology, which a plugin does not have, and refuses with "unsupported format".
+    variant(u"{f19f064d-082c-4e27-bc73-6882a1bb8e4c},0", kBlob, {0xfe, 0xff, 2, 0, 0x80, 0xbb, 0, 0, 0, 0xee, 2, 0, 4, 0, 16, 0, 22, 0, 16, 0, 3, 0, 0, 0,
+                                                                 1, 0, 0, 0, 0, 0, 0x10, 0, 0x80, 0, 0, 0xaa, 0, 0x38, 0x9b, 0x71});
+    for (const char16_t* name : {u"{e4870e26-3cc5-4cd2-ba46-ca0a9a70ed04},0", u"{3d6e1656-2e50-4c4c-8d85-d0acae3c6c68},2", u"{3d6e1656-2e50-4c4c-8d85-d0acae3c6c68},3",
+                                 u"{624f56de-fd24-473e-814a-de40aacaed16},2", u"{624f56de-fd24-473e-814a-de40aacaed16},3"})
+        variant(name, kBlob, {0xfe, 0xff, 2, 0, 0x80, 0xbb, 0, 0, 0, 0xdc, 5, 0, 8, 0, 32, 0, 22, 0, 32, 0, 3, 0, 0, 0,
+                              3, 0, 0, 0, 0, 0, 0x10, 0, 0x80, 0, 0, 0xaa, 0, 0x38, 0x9b, 0x71});
+}
+
+// Media Foundation records with a buffer of 10 ms if a program wants no delay, as Camera does, and what does not fit in is lost.
+// Encoding a picture of a video in software takes longer than that. This value of its own, in 100 ns, is the length instead; it
+// is no delay, for the sound is still taken out as soon as it is there.
+static void recording_buffer(RegNode& machine) {
+    for (const bool wow32 : {false, true}) {
+        RegNode* k = &ensure(machine, u"SOFTWARE", false);
+        if (wow32) k = &ensure(*k, u"WowAA32Node", false);
+        for (const char16_t* name : {u"Microsoft", u"Windows Media Foundation", u"Platform", u"SAC"}) k = &ensure(*k, name, false);
+        set_dword(*k, u"PullModeBufferDuration", 10'000'000);
+    }
+}
+
 // The hives, and what is different here from the phone that they are of. All without the journal.
 static void mount_all() {
     const std::u16string user_sid = owner_sid();
@@ -1734,13 +1816,17 @@ static void mount_all() {
     ensure(*installer, u"Folders", false);
     ensure(ensure(ensure(*installer, u"UserData", false), u"S-1-5-18", false), u"Patches", false);
 
-    // Sound: the class of our endpoint plugin (driver/speaker), which Windows' audio service loads below its mixer.
-    if (speaker_is_on_the_drive()) {
+    // Sound: the classes of our endpoint plugins (driver/speaker, driver/microphone), which Windows' audio service loads below its mixer.
+    auto plugin = [&](const char16_t* id, const char16_t* file) {
         RegNode* cls = &machine;
-        for (const std::u16string& k : {std::u16string(u"SOFTWARE"), std::u16string(u"Classes"), std::u16string(u"CLSID"), std::u16string(speaker::kClass), std::u16string(u"InprocServer32")})
-            cls = &ensure(*cls, k.c_str(), false);
-        set_sz(*cls, u"", u"%SystemRoot%\\System32\\" + std::u16string(speaker::kFile), reg::REG_EXPAND_SZ);
+        for (const char16_t* k : {u"SOFTWARE", u"Classes", u"CLSID", id, u"InprocServer32"}) cls = &ensure(*cls, k, false);
+        set_sz(*cls, u"", u"%SystemRoot%\\System32\\" + std::u16string(file), reg::REG_EXPAND_SZ);
         set_sz(*cls, u"ThreadingModel", u"Both");
+    };
+    if (speaker_is_on_the_drive()) plugin(speaker::kClass, speaker::kFile);
+    if (microphone_is_on_the_drive()) {
+        plugin(microphone_plugin::kClass, microphone_plugin::kFile);
+        if (speaker_is_on_the_drive() && apps_are_installed()) recording_endpoint(machine), recording_buffer(machine);
     }
     // Older kernels had a driver of their own for sound, and wrote this file for it. The image has none.
     const std::string ini = path_on_c(u"\\Windows\\system.ini");
@@ -1752,6 +1838,7 @@ static void mount_all() {
     }
 
     camera_registry();
+    video_registry();
 
     // What the Notepad app of the Store would have registered: "Text Document" in the menu New, and the
     // name of the type.
@@ -2017,7 +2104,7 @@ void registry_init(const std::string& root) {
         std::thread(keep_index).detach();
     }
     sh.lock.unlock();
-    if (first) camera_registry();  // what is as it has to be stays as it is
+    if (first) camera_registry(), video_registry();  // what is as it has to be stays as it is
     if (first) count_triggers(u"SensorService");
     if (first) colors_tell();
     g_set_up = cfg + "POCKETNT.SETUP";

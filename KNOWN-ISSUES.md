@@ -22,12 +22,16 @@ State of 0.7.10. "Tested" means virtual machines with Android 12 and 16 unless a
 
 ## Windows
 
-- **Sound** starts with the second start of Windows; the app says so after the first setup. There is no recording.
+- **Sound** starts with the second start of Windows; the app says so after the first setup. Recording works since 0.7.10; Android asks for
+  the microphone when a program records for the first time, and without a yes the sound is silence.
 - **Wi-Fi**: Windows' Wi-Fi page shows the phone's networks. Choosing one, or switching Wi-Fi, opens Android's own list, and Windows follows. This
   has been tested in a virtual machine only, not with real Wi-Fi.
 - **Camera**: Camera+ takes pictures. Windows' own Camera does so in virtual machines and on a Pixel 10. On a Galaxy S26 with 0.7.9 both failed
-  with `887a0004` when the GPU draws apps; the repair in 0.7.10 has not been confirmed on that phone yet. There is no video: a try ends with
-  `0xA00F425D`, and Camera then stays in video mode until you tap the small button beside the grey one. Windows' own stores a photo taken with the
+  with `887a0004` when the GPU draws apps; the repair in 0.7.10 has not been confirmed on that phone yet. Video works since
+  0.7.10, tested on a Pixel 10, but it is not smooth, as Windows encodes it in software: choose 1280x720 in Camera's settings (Video recording) for
+  more pictures a second than with the default of 1920x1080 (about 10 against 5 on the Pixel). Photos, File Explorer and
+  Movies & TV play them since 0.7.10, and other H.264 videos; WMV does not play. Large videos are shown with 6 to 8 pictures a second on the
+  Pixel, without falling behind, as Windows scales them in software. Windows' own stores a photo taken with the
   phone upright lying on its side, as Windows does not learn how the phone is held; Camera+ turns it. Windows' privacy switch for the camera stops
   ordinary apps, not ones that try to get around it.
 - **The GPU draws Start, and apps, only if you turn it on** (Settings → System). Of phones only a Pixel 10 (PowerVR) was tested with it; if

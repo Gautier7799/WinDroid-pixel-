@@ -16,7 +16,7 @@ OUT="$HERE/../../work/build/tests/$(basename "$DIR")/out"  # one for each direct
 accept=0
 [ "${1:-}" = --accept ] && accept=1 && shift
 names=("$@")
-[ $# -gt 0 ] || names=(boot app forward trap poplist keyed stack view wait port promise views remote window refresh messages queue touch readers buttons sinks fingers net socks stranger wfp phone nlm wifi devquery devices devrace camera consent sound console security acting rights programs loglimit outside trace disk cpu crypt saved position path setting token hive keys regnotify oplock states quirk protect jit transaction link names apps full journal index regrace cells job budget com critical ends leave killed dwm shared m4 quota torn gpu chain cmd32 saved32 io32 trap32 fault32 code32 cache32 threads32 port32 promise32 views32 window32 net32 socks32 crypt32 float32 vector32 crc32 sweep forward32 camera32 tls https https32 arch)
+[ $# -gt 0 ] || names=(boot app forward trap poplist keyed stack view wait port promise views remote window refresh messages queue touch readers buttons sinks fingers net socks stranger wfp phone nlm wifi devquery devices devrace camera movie consent sound console security acting rights programs loglimit outside trace disk cpu crypt saved position path setting token hive keys regnotify oplock states quirk protect jit transaction link names apps full journal index regrace cells job budget com critical ends leave killed dwm shared m4 quota torn gpu chain cmd32 saved32 io32 trap32 fault32 code32 cache32 threads32 port32 promise32 views32 window32 net32 socks32 crypt32 float32 vector32 crc32 sweep forward32 camera32 movie32 tls https https32 arch)
 journal="$DIR/$WINROOT/Windows/System32/config/POCKETNT.JOURNAL"
 mkdir -p "$OUT" "$WANT"
 
@@ -66,17 +66,19 @@ https() {
     "$VM" log | grep -aE '\[exception\] access violation|lsass.exe has ended' | sed -E 's/^<[0-9]+> ([0-9.]+ )?//' | sort | uniq -c
 }
 # Windows' audio service, its engine and our endpoint play for a 64-bit and a 32-bit program, and what reaches the loudspeaker
-# is each frame that they sent. The device comes only when the image's apps are installed.
+# is each frame that they sent. The other way round what the microphone hears reaches a program that records. The devices come
+# only when the image's apps are installed.
 sound() {
     local sys="$DIR/$WINROOT/Windows/System32" mark="$DIR/$WINROOT/Windows/System32/config/POCKETNT.APPS"
     on_device "[ -f $sys/pntspeaker.dll ]" || { echo "skipped: no pntspeaker.dll in System32 (driver/speaker/build.sh)"; return; }
+    on_device "[ -f $sys/pntmic.dll ]" || { echo "skipped: no pntmic.dll in System32 (driver/microphone/build.sh)"; return; }
     # With the mark, the kernel sets the audio services to start by themselves. So the registry is put back in the end.
     on_device "rm -f $DIR/played.raw $DIR/apps.made; [ -f $mark ] || { : > $mark; : > $DIR/apps.made; cp $journal $DIR/journal.sound; }"
     # Once more if pacmanserver ends the start, as start_phone does it.
     local out
     for out in "$OUT/sound.first.log" "$OUT/sound.second.log" ""; do
-        VARS="POCKETNT_SOUND=$DIR/played.raw POCKETNT_SCREEN_SIZE=1440x2560" run 90 --system --boot 'C:\Windows\System32\cmd.exe' /c \
-            'C:\t\speaker.exe & C:\t\play.exe & C:\t\play32.exe & C:\t\volume.exe' > "$OUT/sound.raw"
+        VARS="POCKETNT_SOUND=$DIR/played.raw POCKETNT_MICROPHONE=steps POCKETNT_SCREEN_SIZE=1440x2560" run 90 --system --boot 'C:\Windows\System32\cmd.exe' /c \
+            'C:\t\speaker.exe & C:\t\play.exe & C:\t\play32.exe & C:\t\volume.exe & C:\t\record.exe & C:\t\record32.exe' > "$OUT/sound.raw"
         [ -n "$out" ] && grep -q '^\[exit 4\]' "$OUT/sound.raw" || break
         "$VM" log > "$out"
         LC_ALL=C grep -aq 'START AGAIN: .* 0xc0000409 .*WPTCBCritical' "$out" || break
@@ -357,6 +359,9 @@ one() {
                 (sleep 3; on_device "echo 'Q 2' >> $DIR/input; sleep 1; echo 'Q 1' >> $DIR/input") &
                 VARS="POCKETNT_CAMERA=ask POCKETNT_INPUT=$DIR/input" run 20 'C:\t\camera.exe' open
                 wait ;;
+        # A film without a decoder.
+        movie | movie32) "$HERE/movie.py" "$OUT/film.mp4"; adb -s "$SERIAL" push "$OUT/film.mp4" "$DIR/$WINROOT/t/" > /dev/null 2>&1
+                         VARS="POCKETNT_VIDEO=pattern" run 30 "C:\\t\\$1.exe" 'C:\t\film.mp4' ;;
         camera32) VARS="POCKETNT_CAMERA=pattern" run 30 'C:\t\camera32.exe' ;;
         consent) VARS="POCKETNT_CAMERA=pattern" run 30 'C:\t\consent.exe' ;;
         sound) sound ;;

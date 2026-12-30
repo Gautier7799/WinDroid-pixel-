@@ -27,7 +27,7 @@ namespace pn::win32k {
 void session_init(int screen_w, int screen_h, const std::string& socket, const std::vector<std::string>& kernel_args);
 // Descriptors of the session that a child kernel keeps (fixed numbers).
 constexpr int kSessionFd = 180, kLivenessFd = 181, kFrameFd = 182, kSoundFd = 183, kZygoteFd = 184, kTimeFd = 185,
-              kCameraFd = 186, kSessionFdEnd = 187;
+              kCameraFd = 186, kMicrophoneFd = 187, kVideoFd = 188, kSessionFdEnd = 189;
 // After AddressSpace::init: records the mapping, so Windows code sees it as memory.
 void session_register();
 

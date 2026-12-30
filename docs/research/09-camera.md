@@ -165,10 +165,10 @@ and the app got 800706BA. Now it returns INVALID_PARAMETER (`src/nt/pnp.cpp`), a
 | Item | Explanation |
 |---|---|
 | Real phone | The results in sections 1 to 8 all come from the virtual machine |
-| Default settings of MediaCapture | The default is sound and pictures; without a microphone device it fails, and `StreamingCaptureMode.Video` has to be written explicitly. To be looked at again when the sound part has a microphone |
+| Default settings of MediaCapture | The default is sound and pictures. There is a microphone since 0.7.10 (section 14); "Camera+" still asks for pictures only |
 | Which way the phone is held | Windows gets no orientation sensor, see the end of section 11 |
 | CameraCaptureUI | Not tried. (MFCaptureEngine works: Windows' own Camera takes its photos with it) |
-| Video recording, full-size photos, a fixed 30 pictures | Later |
+| Full-size photos, a fixed 30 pictures | Later. Video recording: section 14 |
 | One irregularity of the test package | After a direct use of Media Foundation had failed, the test package went to the background and was ended by the system 5 seconds later (it did not complete its suspension in time). When left after a preview, it was suspended normally. [inferred] The test package itself did not clean up; this was not cleared up |
 
 ## Measured in the merged Android app (2026-12-27, virtual machine)
@@ -247,8 +247,7 @@ its pointer to the user's number and date formats, and the pointer was 0.
 What works now in Windows' Camera, in the virtual machine: preview, photos with both cameras, switching between them, opening it again.
 
 What does not:
-- **Video**: "we weren't able to save the video", 0xA00F425D(0x80004005). The likely reason is that there is no microphone (section 9).
-  [inferred]
+- **Video**: "we weren't able to save the video", 0xA00F425D(0x80004005), as there was no microphone. Repaired in 0.7.10, section 14.
 - **A photo taken with the phone upright is stored lying on its side** (1280x720, EXIF orientation 1), and the signs on the buttons
   lie on their side, too: Camera asks an orientation sensor how the phone is held, there is none, and it takes the phone for one
   that is held sideways. [the reason inferred] "Camera+" turns its photos itself.
@@ -309,5 +308,87 @@ With 0.7.9 and "Draw apps and DWM with the GPU" on, a Galaxy S26 showed "Can't s
 - **Camera+** [measured]: the same three settings in the virtual machine. On the Pixel only as far as Windows' question "Let Camera+ access your
   camera?", which is for the owner of the phone to answer; so its preview there was not tested.
 - **Not tested:** the Galaxy S26 itself.
-- Video still fails: `0xA00F425D(0x80004005)`, as there is no recording of sound. Camera keeps the mode it was left in: after a try at a video it
+- Video failed with `0xA00F425D(0x80004005)` until there was a microphone (section 14). Camera keeps the mode it was left in: after a try at a video it
   opens in video mode the next time, with the button grey, until one goes back to photos with the small button beside it.
+
+## 14. Video in Windows' own Camera: 0xA00F425D (repaired in 0.7.10)
+
+"Sorry, we weren't able to save the video", `0xA00F425D(0x80004005)`. Camera records sound and pictures, and Windows had no device to record from.
+Now there is one, for all programs (02-kernel.md, section 26, "Recording"), and the video is written: H.264 and AAC in an MP4 file.
+[measured, in the virtual machine and on a Pixel 10]
+
+Two more faults came to light with it:
+
+- **Sound was lost in pieces of about 10 ms** on the phone: 1.8 s of 40 s, and more with the detailed log. If a program wants no delay, Media Foundation
+  records with a buffer of 10 ms, and what does not fit in is gone. [read in mfcore.dll; that Camera uses this mode is inferred] The kernel
+  sets Windows' own value for it, `PullModeBufferDuration` below `Windows Media Foundation\Platform\SAC`, to 1 s, for 64-bit and 32-bit programs.
+  After that 0.15 s of 35.6 s and 0.16 s of 83 s were missing, while the phone was hot and all its cores were busy. [measured]
+- **The picture stopped when the video size was changed in Camera's settings**, and a video taken then could not be opened. Camera starts our media
+  source again while it runs, and still waits for the pictures that it asked for before. `pntcamera.dll` threw these requests away, so none
+  came, none were asked for, and after 2 s the camera rested. They stay now. The test `camera32` has a line for it: of 8 pictures
+  asked for before the change 1 came with the old library, and all 8 with the new one. [measured]
+
+**How many pictures a second.** Windows encodes videos in software, and Camera is an ARM32 program, so the encoder is translated. In the virtual
+machine 96 % of the processor time of a recording is translated code, spread over more than ten threads. [measured; that most of it is the encoder is
+inferred] The largest size of 16:9 is Camera's default. Measured, pictures a second in the finished video:
+
+| | 1920x1080 | 1280x720 |
+|---|---|---|
+| Virtual machine | 13 | 19 |
+| Pixel 10, warm (Android's thermal status 1 to 2) | 5 to 6 | 10 |
+| Pixel 10, hot (status 3) | not measured | 5 to 7 |
+
+- Naming 15 pictures a second for 1920x1080 does not change what Camera takes by default. [measured, and taken back] Without the large sizes
+  Camera would take 1280x720, but its photos in 16:9 would shrink to that, too, as both come from the same list; so they stay.
+- An encoder of our own that uses the phone's would solve it. That is not done.
+
+Watching the videos in Windows: section 15.
+
+## 15. Videos in Photos, File Explorer and Movies & TV (repaired in 0.7.10)
+
+Photos said "It looks like we don't support this file format" to every video of Camera, and File Explorer had no small pictures for them. The same
+happened with an H.264 file made with ffmpeg, while MPEG-4 part 2 played: so it was not the recording. [measured] Microsoft's decoder for H.264,
+`msmpeg2vdec.dll`, is loaded and then gives nothing to work with (`c00d36b4`), in 64-bit and in 32-bit programs. It asks for system
+information class 0x86, which belongs to Microsoft's licence protection and stays "not supported" here. [measured; that this is the
+reason is inferred] Nothing was done to that decoder. Windows has one of ours beside it, which lets the phone decode.
+
+**The path.** `pntvideo.dll` (`driver/video`, for ARM64 and ARM32) is a transform of Media Foundation in the program's own process: H.264 in, NV12
+out. It gives the pieces to the device `\Device\PntVideo` (`src/nt/video.cpp`), which puts them into shared memory (`driver/common/video.hpp`).
+The app decodes them with MediaCodec (`Films.kt`) and copies the pictures back (`crates/w10m-camera/src/films.rs`). There are 8 seats for films at
+the same time. The memory is given to the app when the first film begins; programs can only read it.
+
+**How Media Foundation finds it.** At its start the kernel writes our class to `Classes\MediaFoundation\Transforms`, and names it for H.264 below
+`Transforms\Preferred`, where Windows has its own. **32-bit programs have a list of their own**, below `Classes\WowAA32Node`; Photos and
+Movies & TV are such programs. The files and entries of Windows' decoder stay as they are.
+
+**Large films without falling behind.** `msvproc.dll` brings each picture to the size of the screen with the processor, in several threads of
+translated ARM32 code, also when the GPU draws. [measured, by sampling the threads of the player] So a Pixel 10 shows 6 to 8 pictures a second of a
+film of 1920x1080 with 30. Media Foundation's answer to that was bad: once more than about a second late, it had the file give nothing but the
+pictures that a film can begin at, reached the end after 4 s, and the picture stood still for the rest. Now our decoder answers `IMFQualityAdvise`
+and looks at the clock itself: it leaps to where the film should be, then makes the pictures half as wide and high (the app does that while it
+copies them), then hands on fewer. Without the GPU it begins so. Who only reads a file (small pictures, a converter) gets every picture in full
+size. Other things that were tried:
+
+- RGB from our decoder instead of NV12 did not make it faster: the time goes into the change of the size, not of the colours. [measured, taken back]
+- Handing on all 30 pictures did not help either, not even with six fast cores and the GPU: 360 of 360 were taken, but the screen
+  changed only 8 to 12 times a second, against 10 to 15 now. [measured, in the virtual machine]
+
+Measured with a film of 12 s, 1920x1080, 30 pictures a second, in Movies & TV; in brackets the pictures that Windows got:
+
+| | Before | Now |
+|---|---|---|
+| Pixel 10, first film after a start | stops after 4 s (32) | to the end (74) |
+| Pixel 10, next film | a pause of 4 to 5 s in the middle (101) | to the end, at most about 1.5 s without a new picture (78) |
+| Pixel 10, the GPU draws apps | too slow, pauses (not counted) | to the end (89) |
+| Virtual machine, 2 cores, first film | stops after 4 s (34) | to the end, one pause of 3 s (46) |
+
+"Before" is a version of our decoder that began with 15 pictures a second and then waited for Windows to ask for fewer. "Now" was counted shortly
+before the last small change; with the final build the film was played to the end once more on the Pixel, without a count. Camera's own recordings have 5 to 10 pictures a second and lose few.
+
+**What was tried.** [measured] In the virtual machine: small pictures in Photos and File Explorer; playing, pausing, jumping and playing again in Photos;
+Camera's look-back; a film with B-frames, one that has to be turned, one whose player was killed in the middle. On a Pixel 10: a recording
+of Camera (1920x1080) from Photos, File Explorer and Camera (there with an earlier build), and the film above. Whether sound and pictures are
+exactly together was not measured. The tests `movie` and `movie32` read a film
+from the beginning, after a jump, with small and with fewer pictures; there the kernel's host only pretends to decode (`POCKETNT_VIDEO=pattern`).
+
+**What is left.** WMV does not play. H.265 was not tried, nor were videos in Edge. A film that the phone cannot decode ends with an error.

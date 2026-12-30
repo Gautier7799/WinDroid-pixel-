@@ -33,6 +33,12 @@ class Link(private val name: String, private var width: Int, private var height:
         /** What Windows wants of the phone's cameras; see [Camera.take]. The descriptor is the listener's from now on. */
         fun onCamera(line: String, memory: FileDescriptor?)
 
+        /** Whether a Windows program records; see [Microphone.take]. The descriptor is the listener's from now on. */
+        fun onMicrophone(line: String, memory: FileDescriptor?)
+
+        /** A Windows program wants to see a film; see [Films.take]. The descriptor is the listener's from now on. */
+        fun onFilms(memory: FileDescriptor?)
+
         /** What Windows wants of the phone's Wi-Fi; see [Wifi.take]. */
         fun onWifi(line: String)
 
@@ -158,6 +164,10 @@ class Link(private val name: String, private var width: Int, private var height:
                     map(text, descriptor ?: throw IOException("a frame without its memory"))
                 } else if (text.startsWith("c ")) {
                     listener.onCamera(text, descriptor)
+                } else if (text.startsWith("R ")) {
+                    listener.onMicrophone(text, descriptor)
+                } else if (text.startsWith("F ")) {
+                    listener.onFilms(descriptor)
                 } else if (text == "a +") {
                     sound.louder()
                 } else if (text.startsWith("a ")) { // "a 1": Windows begins to play, "a 0": it stops

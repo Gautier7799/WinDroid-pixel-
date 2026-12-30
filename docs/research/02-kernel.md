@@ -2094,7 +2094,7 @@ own programs get the same answers as on the phone, not to stop malicious code.
 ## 26. Sound (nt/sound.cpp, driver/speaker, crates/w10m-sound)
 
 Microsoft's whole audio stack runs as it is: program → AudioSes → Audiosrv → audiodg (mixing, sample rate conversion, volume) →
-our endpoint plug-in `pntspeaker.dll` → shared memory → phone. Output only; the recording device that Windows sees is "none".
+our endpoint plug-in `pntspeaker.dll` → shared memory → phone. Recording goes the other way (below, "Recording").
 
 - **The device**: when the host starts and the drive has `System32\pntspeaker.dll` and `POCKETNT.APPS`, it reports
   `ROOT\PNTSPEAKER\0000`, interface class `9f2f7b66-…` (DEVINTERFACE_AUDIOENDPOINTPLUGIN). From this Windows creates the endpoint
@@ -2165,7 +2165,7 @@ A known WAV sent through the whole software stack and compared with the original
   and 1 millisecond after SIGKILL, the playing thread closed the stream; neither left any process behind. When Android changes the
   output device, the stream is opened again, which succeeded all four times.
 - **32-bit programs** [observed]: none of our files has to be put into SysArm32. Playing 3 seconds and 60 seconds lost 0 frames
-  and repeated 0 frames; the recording device is "none" as well (80070490).
+  and repeated 0 frames. They record as 64-bit ones do.
 - Registrations for device notifications: 7 in the busiest process (limit 64), 20 in the whole session (limit 512).
 - **Through Android** [observed, virtual machine, played by the app, recorded after Android's mixer with REMOTE_SUBMIX]: 60
   seconds, 2880000 frames, 0 frames lost, 0 frames repeated (the first 10 milliseconds are Windows' fade-in and are not compared);
@@ -2177,8 +2177,8 @@ A known WAV sent through the whole software stack and compared with the original
     mixer), and comes back afterwards; focus lost for a short time: the stream is closed and later comes back by itself; focus
     lost for good: it stays stopped until a volume key is pressed or a new sound begins; no sound during a call, it comes back
     afterwards.
-  - Home key pressed: goes on playing, 0 frames lost. Android's media volume is 0: the app says so once, and the volume keys go to
-    Android first.
+  - Home key pressed: goes on playing, 0 frames lost. Android's media volume is 0: the app says nothing about it (until
+    0.7.10-beta2 once for each start), and the volume keys go to Android first.
   - Ending the host of Windows during playback (SIGKILL and SIGTERM): the stream is closed within 0.3 seconds, the app goes on and
     shows "Try again"; after trying again there is sound once more and no process is left over; after three starts and ends, the
     number of the app's descriptors is unchanged (172).
@@ -2191,6 +2191,24 @@ A known WAV sent through the whole software stack and compared with the original
   devices there are. Skipped when the drive has no pntspeaker.dll. The test ends its session by force and leaves unfinished
   install requests behind, so when it meets the pacmanserver of section 5 (`WPTCBCritical`, C0000409) it starts again, at most
   twice, and the logs are kept as `sound.first.log` and `sound.second.log`; any other reason counts as a failure.
+
+### Recording (nt/microphone.cpp, driver/microphone, crates/w10m-sound, since 0.7.10)
+
+Android's AAudio input → shared memory → our endpoint plug-in `pntmic.dll` in audiodg → Audiosrv → the program.
+
+- **The endpoint** is written into the registry before Windows starts (`recording_endpoint` in registry.cpp): 48000 Hz, stereo. The service
+  creates only endpoints of loudspeakers by itself from what we report. `MMDevices\DataVersion` has to be there as well: without it, the service
+  deletes all endpoints for recording at its first start and then writes the value. The formats are
+  16 bit in `{f19f064d…},0` and float in the others; anything else ends with `88890008` or `887c001e`. [measured]
+- **The clock**: the engine comes every 10 ms and takes a pass without a packet for a fault in the recording. Android brings the sound in bursts, so
+  `pntmic.dll` first gathers 40 ms and then gives one packet of 480 frames a pass, silence if there is nothing.
+- **The microphone is open only while a program records**, Windows' screen is in front and Android's permission is granted. The app is told with the
+  line `R <1|0>`; the first line of a connection carries the memory. Android's question comes with the first recording, once per start of
+  the app. Without a yes, programs record silence, and a video is still saved.
+- **The buffer of Media Foundation** is 1 s instead of 10 ms, see 09-camera.md, section 14.
+- **The tests** `record.exe` and `record32.exe` (in `sound`): with `POCKETNT_MICROPHONE=steps` the kernel makes numbered frames in bursts of 1024, every
+  second one 5 ms late; no frame is lost, repeated or silent. [measured]
+- **Not tested**: whether Audiosrv refuses an app without the capability `microphone`, or after the user's no in Windows' settings.
 
 ## 27. Vibration (nt/haptics.cpp)
 
