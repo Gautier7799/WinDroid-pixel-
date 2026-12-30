@@ -26,6 +26,7 @@ bool phone_line(const std::string& line) {
         case 'N': {
             win32k::UserGuard g;
             if (line.size() - 2 >= sizeof p.network_line || std::strcmp(p.network_line, text) == 0) return true;
+            wifi_new_network(p.network_line, text);
             std::strcpy(p.network_line, text);
             ++p.network;
             break;

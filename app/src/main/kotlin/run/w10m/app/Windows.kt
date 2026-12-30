@@ -2,6 +2,7 @@ package run.w10m.app
 
 import android.app.ActivityManager
 import android.content.Context
+import android.database.sqlite.SQLiteDatabase
 import android.net.Uri
 import android.os.ParcelFileDescriptor
 import android.os.SystemClock
@@ -893,6 +894,7 @@ class Windows(private val context: Context) {
             // budget.cpp keeps all suspended apps & background tasks alive until real RAM pressure hits.
             environment()["POCKETNT_PROCESSES"] = if (limited) "$PROCESSES" else "0"
             environment()["POCKETNT_SUSPENDED"] = "0"
+            if (!Motor.exists(context)) environment()["POCKETNT_MOTOR"] = "0"
             if (limited) environment()["POCKETNT_CANARY"] = spare.mapNotNull(::pidOf).joinToString(",")
             if (verboseLog) environment()["POCKETNT_LOGTIME"] = "1"
         }.start()
@@ -1033,6 +1035,74 @@ class Windows(private val context: Context) {
         endStrays()
     }
 
+    /**
+     * Upgrades installed WP 7.0 Silverlight/XNA apps (RuntimeType 2 or 3, ApplicationPlatformVersion 1792 = 0x0700)
+     * to WP 7.1 (1793 = 0x0701) and enables Start-tile Fast App Resume in StateRepository-Machine.srd while Windows
+     * is stopped.
+     * Verified against W10M 10.0.15254:
+     * - execmanserver.dll!0x180085004..0x18008503c: dehydrates/kills TaskHost.exe on Start ONLY when RuntimeType is 2/3
+     *   and AppPlatformVersion == 7.0; for 7.1+ it Freezes (0x41) and keeps the app dormant in RAM for Fast App Switching.
+     * - pacmanserver.dll!0x18015b390..0x18015b408 & enum table 0x180094710: ActivationPolicy 0=Resume, 1=ResumeSameParams,
+     *   2=Replace, 3=ReplaceSameParams; WP7/8 XAP manifests default to Replace (2), which restarts the app on Start-tile tap.
+     * - execmanserver.dll!0x18006a4c4..0x18006a528 (ForegroundTaskManager::GetActivationPolicy): for RuntimeType != 1 and
+     *   AppPlatformVersion == 7.1 (0x0701), forces ActivationPolicy = 5 (ReplaceIfNotForeground) UNLESS TaskInfo+0xc74 != 0,
+     *   which execmanserver.dll!0x180061a78..0x180061b04 sets when Task.BackgroundExecability contains 'LocationTracking',
+     *   forcing ActivationPolicy back to 0 (PM_ACTIVATION_POLICY_RESUME) without changing WP 7.1 quirk mode.
+     */
+    fun enableWp7FastAppSwitching() {
+        val dbFile = listOf("Data", "ProgramData", "Microsoft", "Windows", "AppRepository", "StateRepository-Machine.srd")
+            .fold(drive as File?) { at, seg ->
+                at?.listFiles()?.firstOrNull { it.name.equals(seg, ignoreCase = true) }
+            } ?: return
+        if (!dbFile.isFile) return
+        try {
+            val flags = SQLiteDatabase.OPEN_READWRITE or SQLiteDatabase.NO_LOCALIZED_COLLATORS
+            SQLiteDatabase.openDatabase(dbFile.path, null, flags).use { db ->
+                val count = db.rawQuery(
+                    "SELECT COUNT(*) FROM Xap WHERE ApplicationPlatformVersion = 1792 " +
+                        "AND _XapID IN (SELECT ProductId FROM Task WHERE RuntimeType IN (2, 3))",
+                    null,
+                ).use { c -> if (c.moveToFirst()) c.getInt(0) else 0 }
+                if (count > 0) {
+                    db.execSQL(
+                        "UPDATE Xap SET ApplicationPlatformVersion = 1793 " +
+                            "WHERE ApplicationPlatformVersion = 1792 " +
+                            "AND _XapID IN (SELECT ProductId FROM Task WHERE RuntimeType IN (2, 3))",
+                    )
+                    Log.i("W10M", "Upgraded $count WP 7.0 XNA/Silverlight app(s) to 7.1 Fast App Switching")
+                }
+                val policyCount = db.rawQuery(
+                    "SELECT COUNT(*) FROM Task WHERE TaskType = 1 AND RuntimeType IN (2, 3) AND ActivationPolicy = 2",
+                    null,
+                ).use { c -> if (c.moveToFirst()) c.getInt(0) else 0 }
+                if (policyCount > 0) {
+                    db.execSQL(
+                        "UPDATE Task SET ActivationPolicy = 0 " +
+                            "WHERE TaskType = 1 AND RuntimeType IN (2, 3) AND ActivationPolicy = 2",
+                    )
+                    Log.i("W10M", "Updated ActivationPolicy to Resume (0) for $policyCount WP7/8 task(s)")
+                }
+                val resumeCount = db.rawQuery(
+                    "SELECT COUNT(*) FROM Task WHERE TaskType = 1 AND RuntimeType IN (2, 3) " +
+                        "AND (BackgroundExecability IS NULL OR BackgroundExecability = '') " +
+                        "AND ProductId IN (SELECT _XapID FROM Xap WHERE ApplicationPlatformVersion = 1793)",
+                    null,
+                ).use { c -> if (c.moveToFirst()) c.getInt(0) else 0 }
+                if (resumeCount > 0) {
+                    db.execSQL(
+                        "UPDATE Task SET BackgroundExecability = 'LocationTracking' " +
+                            "WHERE TaskType = 1 AND RuntimeType IN (2, 3) " +
+                            "AND (BackgroundExecability IS NULL OR BackgroundExecability = '') " +
+                            "AND ProductId IN (SELECT _XapID FROM Xap WHERE ApplicationPlatformVersion = 1793)",
+                    )
+                    Log.i("W10M", "Enabled Start-tile Fast App Resume for $resumeCount WP 7.1 task(s)")
+                }
+            }
+        } catch (e: Exception) {
+            Log.w("W10M", "enableWp7FastAppSwitching skipped: $e")
+        }
+    }
+
     /** Ends processes of ours that a killed app left behind, and the kernel's that outlive their session. */
     fun endStrays() {
         val self = android.os.Process.myPid()
@@ -1041,13 +1111,17 @@ class Windows(private val context: Context) {
             if (pid == self) continue
             // Other users' processes cannot be read.
             val program = runCatching { Os.readlink("$p/exe") }.getOrNull() ?: continue
-            if (File(program).parentFile == libraries) android.os.Process.killProcess(pid)
+            // By its name too: what an update of the app left running has the folder from before, which is deleted.
+            val file = File(program.removeSuffix(" (deleted)"))
+            if (file.parentFile == libraries || file.name in KERNEL) android.os.Process.killProcess(pid)
         }
     }
 
     companion object {
         /** The asset, and the copy. */
         private const val PACK = "windows.w10p"
+        /** The programs of the kernel, as they are in the APK. */
+        private val KERNEL = setOf("libpocketnt.so", "libpntgpu.so")
         private const val OVERLAY_DIR = "overlay"
         private const val OVERLAY_MANIFEST = "overlay-manifest.tsv"
         private const val OVERLAY_MANIFEST_SHA256 = "overlay-manifest.sha256"

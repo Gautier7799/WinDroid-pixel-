@@ -136,16 +136,24 @@ bool host_process(int pid, HostProcess& out, bool with_threads) {
     return true;
 }
 
-MemoryCounts memory_counts() {
-    unsigned long long available = 0, cached = 0;  // kB
-    if (FILE* f = std::fopen("/proc/meminfo", "re")) {
+PhoneMemory phone_memory() {
+    static const char* const other = std::getenv("POCKETNT_MEMINFO");
+    unsigned long long total = 0, available = 0, cached = 0, swap = 0, swap_free = 0;  // kB
+    if (FILE* f = std::fopen(other ? other : "/proc/meminfo", "re")) {
+        const struct { const char* form; unsigned long long* to; } lines[] = {
+            {"MemTotal: %llu", &total}, {"MemAvailable: %llu", &available}, {"Cached: %llu", &cached}, {"SwapTotal: %llu", &swap}, {"SwapFree: %llu", &swap_free}};
         char line[128];
-        while (std::fgets(line, sizeof line, f))
-            if (std::sscanf(line, "MemAvailable: %llu", &available) != 1) std::sscanf(line, "Cached: %llu", &cached);
+        for (size_t found = 0; found < std::size(lines) && std::fgets(line, sizeof line, f);)
+            for (const auto& l : lines) found += std::sscanf(line, l.form, l.to) == 1;
         std::fclose(f);
     }
-    const u64 page = static_cast<u64>(sysconf(_SC_PAGESIZE)), total = static_cast<u64>(sysconf(_SC_PHYS_PAGES)) * page;
-    return {total, available ? available * 1024 : static_cast<u64>(sysconf(_SC_AVPHYS_PAGES)) * page, total * 2, cached * 1024};
+    return {total * 1024, available * 1024, cached * 1024, swap * 1024, swap_free * 1024};
+}
+
+MemoryCounts memory_counts() {
+    const PhoneMemory m = phone_memory();
+    const u64 page = static_cast<u64>(sysconf(_SC_PAGESIZE)), total = m.total ? m.total : static_cast<u64>(sysconf(_SC_PHYS_PAGES)) * page;
+    return {total, m.available ? m.available : static_cast<u64>(sysconf(_SC_AVPHYS_PAGES)) * page, total * 2, m.cached};
 }
 
 u64 available_memory() { return memory_counts().available; }

@@ -2,6 +2,17 @@
 
 Versions before 0.7.3 were never published; they are listed so that the numbers make sense.
 
+## 0.7.10
+
+- **Camera and Camera+ open again when the GPU draws apps**: no more `0x887A0004`. Preview, photos and changing the camera work.
+- **Windows' own Camera records videos**, with sound: no more `0xA00F425D`. Android asks for the microphone at the first one. For more pictures a second
+  choose 1280x720 in Camera's settings. Other Windows programs can record sound, too.
+- **Videos play in Photos, File Explorer and Movies & TV**, those of Camera and other H.264 files, with small pictures of them in the lists. The phone
+  decodes them.
+- **No more black screen for a second or two** in Word, Camera and other apps when the GPU draws apps.
+- **Missing text is back**: Excel's column letters and lower row numbers, and in some environments Word's text and some icons.
+- **Windows no longer stays black after an update** that was installed while it was running.
+
 ## 0.7.9
 
 - **Microsoft Edge is back**: Windows' own browser opens web pages and is the default for links, `.htm` and `.pdf`.

@@ -43,6 +43,8 @@ class Session private constructor(private val context: Context) : Link.Listener 
     fun targetRefreshRate(): Int = windows.effectiveRefreshRate(displayMaxRefreshRate)
     var state: State = State.Off
         private set
+    /** The page that has set what is called here. */
+    var page: Any? = null
     var onState: (State) -> Unit = {}
     /** The user has chosen others in Windows. */
     var onNewColors: () -> Unit = {}
@@ -62,7 +64,10 @@ class Session private constructor(private val context: Context) : Link.Listener 
     @Volatile var onSoundHint: (Sound.Hint) -> Unit = {}
     @Volatile private var visible = false
     val camera = Camera(context)
+    val microphone = Microphone(context)
+    private val films = Films()
     val wifi = Wifi(context)
+    private val motor = Motor(context)
     internal val sensors = PhoneSensors(context, main) { link?.sample(it) }
     private var process: Process? = null
     @Volatile private var bgAotProcess: Process? = null
@@ -109,6 +114,7 @@ class Session private constructor(private val context: Context) : Link.Listener 
     fun seen(yes: Boolean) {
         if (yes) link?.size(WIDTH, HEIGHT) else link?.size(0, 0)
         camera.seen(yes)
+        microphone.seen(yes)
         wifi.seen(yes)
         visible = yes
         device?.seen(yes)
@@ -148,7 +154,14 @@ class Session private constructor(private val context: Context) : Link.Listener 
     /** Whether Windows has to shut down for that first. */
     val on get() = state == State.Running || state == State.Starting
 
+    /** Until its processes are waited for, the next Windows would cut this one off while it saves, or run beside it. */
+    private val stillCloses get() = state == State.Closing && process != null
+
     private fun whenOff(what: () -> Unit) {
+        if (stillCloses) {
+            next = what
+            return
+        }
         if (!on) return what()
         next = what
         turnOff()
@@ -287,6 +300,11 @@ class Session private constructor(private val context: Context) : Link.Listener 
     }
 
     fun start() {
+        if (stillCloses) {
+            // Whatever waits already starts Windows as well.
+            if (next == null) next = ::start
+            return
+        }
         val mine = ++round
         windows.unfit()?.let { return become(State.Failed(it)) }
         if (!windows.packed) {
@@ -326,6 +344,7 @@ class Session private constructor(private val context: Context) : Link.Listener 
                     later { become(State.Unpacking(Windows.Work.COMPILE, done, amount = detail, counter = counter)) }
                 }
                 if (round != mine) return@Thread
+                windows.enableWp7FastAppSwitching()
                 later {
                     // The time this took does not count between restarts, or a Windows that never comes up would be
                     // started for ever when the drive is put back each time.
@@ -355,7 +374,7 @@ class Session private constructor(private val context: Context) : Link.Listener 
         link = Link(socket, WIDTH, HEIGHT, this, sound).also { l ->
             device = Device(context, main, l::tell).apply { seen(visible); start() }
             camera.begin(l::tell)
-            wifi.begin(l::tell)
+            wifi.begin(l::tell, l::sendLine)
             if (windows.shareSensors && !settingUp) sensors.begin(l::tell)
         }
         windows.checkRemoteImageUpdateInBackground()
@@ -383,6 +402,8 @@ class Session private constructor(private val context: Context) : Link.Listener 
         if (busy != settingUp) {
             Log.i(TAG, if (busy) "Windows sets itself up" else "Windows has set itself up")
             settingUp = busy
+            onState(state)
+            watchers.toList().forEach { it(state) }
             SessionService.update(context)
             if (!busy && visible && windows.soundComesLater()) Toast.makeText(context, R.string.sound_later, Toast.LENGTH_LONG).show()
         }
@@ -438,6 +459,7 @@ class Session private constructor(private val context: Context) : Link.Listener 
      * About 20 s of it are one service that waits for a modem (UserDataSvc, 02-kernel.md).
      */
     fun turnOff() {
+        if (state == State.Closing) return
         val link = link
         if (state != State.Running || link == null) return stop()
         val mine = round
@@ -450,6 +472,18 @@ class Session private constructor(private val context: Context) : Link.Listener 
             Log.w(TAG, "Windows did not end by itself")
             stop()
         }, CLOSING)
+    }
+
+    // Only a power action from Settings should uncover Windows. Image changes and AOT work
+    // have their own progress pages. A confirmation must still refer to the same session.
+    var showFarewell = false
+        private set
+
+    fun confirmPower(current: Link, restart: Boolean): Boolean {
+        if (link !== current || state != State.Running || goesOn || restart && settingUp) return false
+        showFarewell = !settingUp && frame != null
+        if (restart) whenOff(::start) else turnOff()
+        return showFarewell
     }
 
     fun stop() = stop(false)
@@ -487,6 +521,7 @@ class Session private constructor(private val context: Context) : Link.Listener 
         sound?.stop()
         sound = null
         frame = null
+        showFarewell = false
         settingUp = false
         awake.release()
         process?.let { ending = Thread { windows.end(it, byItself) }.apply { start() } }
@@ -519,7 +554,13 @@ class Session private constructor(private val context: Context) : Link.Listener 
 
     override fun onCamera(line: String, memory: java.io.FileDescriptor?) = camera.take(line, memory)
 
+    override fun onMicrophone(line: String, memory: java.io.FileDescriptor?) = microphone.take(line, memory)
+
+    override fun onFilms(memory: java.io.FileDescriptor?) = films.take(memory)
+
     override fun onWifi(line: String) = wifi.take(line)
+
+    override fun onMotor(line: String) = motor.take(line)
 
     override fun onColors(light: Boolean, accent: Int) {
         main.post {
@@ -536,6 +577,9 @@ class Session private constructor(private val context: Context) : Link.Listener 
 
     override fun onGone(from: Link) {
         camera.gone()
+        microphone.gone()
+        films.gone()
+        motor.stop()
         main.post { if (from === link) sensors.disconnected() }
     }
 

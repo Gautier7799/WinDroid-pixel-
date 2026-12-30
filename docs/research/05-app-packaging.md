@@ -222,26 +222,31 @@ Other commands: `w10m-pack unpack | verify | info [--files]`; tests: `cargo test
 `app/probe/build.sh screen` builds another stand-in: it sends a test picture over the session protocol and records the input it
 receives. With it, colours, stride, position, touch coordinates and keys were checked, and all are correct [measured].
 
-**The virtual machine's GPU has a bug**: when a large bitmap is drawn with a hardware canvas, the picture is fetched from several
-pages too early and appears shifted sideways. At first it was seen to be 4096 bytes early, and after changing to a fixed 1440×2560
-it was 8192 bytes early, so the workaround of "adding one more row" is not reliable and has been removed.
-The app now copies the frame 1:1 with the CPU into a buffer of fixed size, 1440×2560, and the system's compositor scales it up to
-the view, with black around it; colours, edges, the black borders and touch coordinates were checked with the test picture
-[measured].
-If other code shows the same shift in the virtual machine, suspect the hardware canvas first.
+**The virtual machine's GPU has a bug**: when a large bitmap or texture is uploaded in a single call on the silidroid VM's GPU
+(Android 16), the picture is fetched from several pages too early and appears shifted sideways (at first seen 4096 bytes early,
+later 8192 bytes on a hardware canvas, and 12,288 bytes — 3 pages, 192 px right and 2 rows down — on a single full-frame
+`glTexImage2D`/`glTexSubImage2D`).
+`crates/w10m-screen` now presents through EGL / OpenGL ES 3.0 into the fixed-size 1440×2560 surface (letting the system
+compositor scale it to the view without blurring static frames on resize): texture storage is allocated or orphaned with
+`glTexImage2D(..., NULL)`, pixel data is uploaded in 128-row `glTexSubImage2D` bands for both full-frame and partial updates
+(which stays pixel-exact on the VM [measured]), and a `highp` fragment shader performs the BGRA→RGBX channel swizzle on the GPU
+with `eglSwapInterval(0)` (DWM paces frames via the display clock). When EGL/GLES cannot be set up, it falls back automatically
+to the CPU NEON `ANativeWindow_lock` copy path.
+If other code shows the same shift in the virtual machine, suspect a large single GPU upload first.
 
-**The cost of each frame** (virtual machine, 1440×2560, the kernel reports 60 changes per second, native library compiled for
-release) [measured]:
+**The cost of each frame** (virtual machine, 1440×2560, native library compiled for release) [measured]:
 
 | Method | Whole frame changes | 400×300 changes |
 |---|---|---|
-| Before: `copyPixels` to a Bitmap, then drawn with a software canvas and a colour matrix | 6.3-8.6 ms | The same as on the left, always the whole frame |
-| Now: `ANativeWindow_lock` with a dirty rectangle, NEON swaps red and blue, only the changed part is copied, as the `d` line says | 0.7-1.3 ms on average, 3.8 ms at most | 0.06-0.19 ms |
+| Earlier: `copyPixels` to a Bitmap, then drawn with a software canvas and a colour matrix | 6.3-8.6 ms | The same as on the left, always the whole frame |
+| CPU fallback: `ANativeWindow_lock` with a dirty rectangle, NEON swaps red and blue, only the changed part is copied | 0.7-2.5 ms | 0.06-0.19 ms |
+| Now: EGL/GLES 3.0, 128-row banded `glTexSubImage2D` upload + `highp` shader BGRA→RGBX swizzle | 5.2-6.0 ms (VM) | 0.45 ms (VM) |
 
-- Waiting for a free buffer takes another 40-50 ms, the same for both methods: the display of this virtual machine is fixed at 20
-  Hz (`dumpsys SurfaceFlinger --latency` reports a period of 50 ms), so the picture has at most 20 frames per second, and 60 fps
-  cannot be measured here. Changes that come faster than the display are merged into one.
-- At about 1 ms per frame, a shared `AHardwareBuffer` is not needed.
+- Waiting for a free buffer in the CPU path takes another 40-50 ms on the test VM because its display is fixed at 20 Hz
+  (`dumpsys SurfaceFlinger --latency` reports a period of 50 ms). With `eglSwapInterval(0)`, the GL path does not block on VSync
+  and counts submitted frames rather than displayed ones. Changes that come faster than the display are merged into one.
+- On a real phone GPU (e.g. Adreno), the GLES path avoids the CPU BGRA→RGBX copy and `ANativeWindow_lock` buffer wait; VM
+  timings reflect virtualised GPU upload overhead and are not representative of a phone.
 - To look at it: `adb shell setprop log.tag.W10M.frames DEBUG`; the log gets a line every 2 seconds.
 
 When the app starts, it always does a complete boot (`--boot`); the program in `files/start` is started in addition to the boot,

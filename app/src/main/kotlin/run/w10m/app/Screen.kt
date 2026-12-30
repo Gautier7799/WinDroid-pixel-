@@ -6,12 +6,15 @@ import android.graphics.PixelFormat
 import android.graphics.Rect
 import android.os.Handler
 import android.os.HandlerThread
+import android.os.Process
 import android.util.Log
 import android.view.MotionEvent
 import android.view.Surface
 import android.view.SurfaceHolder
 import android.view.SurfaceView
 import java.nio.ByteBuffer
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import kotlin.math.roundToInt
 
 /** Shows the kernel's screen and gives it the touches. */
@@ -20,9 +23,9 @@ class Screen(context: Context) : SurfaceView(context), SurfaceHolder.Callback {
     var onSeen: (Boolean) -> Unit = {}
     var onTouch: (ms: Long, fingers: List<String>) -> Unit = { _, _ -> }
 
-    private val thread = HandlerThread("screen").apply { start() }
+    private val thread = HandlerThread("screen", Process.THREAD_PRIORITY_DISPLAY).apply { start() }
     private val handler = Handler(thread.looper)
-    /** The surface as `Native` knows it, 0 without one. Of `holder`. */
+    /** The surface as `Native` knows it, 0 without one. Owned by `handler` thread for EGL thread affinity. */
     private var window = 0L
     @Volatile private var frame: Frame? = null
     /** What has changed since it was drawn last; empty: nothing, and nobody is about to draw. Its own lock. */
@@ -30,6 +33,7 @@ class Screen(context: Context) : SurfaceView(context), SurfaceHolder.Callback {
     private val stats = Stats()
 
     init {
+        // Keep the backing surface at 1440x2560 so view resizes while the picture is still do not blur it.
         holder.setFixedSize(Session.WIDTH, Session.HEIGHT)
         holder.setFormat(PixelFormat.RGBX_8888)
         holder.addCallback(this)
@@ -56,17 +60,22 @@ class Screen(context: Context) : SurfaceView(context), SurfaceHolder.Callback {
     private fun draw() {
         val part = synchronized(changed) { Rect(changed).also { changed.setEmpty() } }
         val f = frame ?: return
-        synchronized(holder) {
-            if (window == 0L) return
-            // Pixel for pixel, by the CPU. The system enlarges it to the view. Not with the GPU: that of the silidroid VM
-            // (Android 16) takes large pictures from some pages too early, which shifts them.
-            val began = System.nanoTime()
-            val copying = Native.draw(window, f.memory, f.stride, f.width, f.height, part.left, part.top, part.right, part.bottom)
-            if (copying >= 0) stats.add(copying, System.nanoTime() - began)
-        }
+        if (window == 0L) return
+        val began = System.nanoTime()
+        val copying = Native.draw(window, f.memory, f.stride, f.width, f.height, part.left, part.top, part.right, part.bottom)
+        if (copying >= 0) stats.add(copying, System.nanoTime() - began)
     }
 
-    override fun surfaceCreated(h: SurfaceHolder) = synchronized(holder) { window = Native.open(h.surface) }
+    override fun surfaceCreated(h: SurfaceHolder) {
+        val surface = h.surface
+        val done = CountDownLatch(1)
+        handler.post {
+            if (window != 0L) Native.close(window)
+            window = Native.open(surface)
+            done.countDown()
+        }
+        done.await(2, TimeUnit.SECONDS)
+    }
 
     override fun surfaceChanged(h: SurfaceHolder, format: Int, width: Int, height: Int) {
         onSeen(true)
@@ -74,10 +83,13 @@ class Screen(context: Context) : SurfaceView(context), SurfaceHolder.Callback {
     }
 
     override fun surfaceDestroyed(h: SurfaceHolder) {
-        synchronized(holder) {
+        val done = CountDownLatch(1)
+        handler.post {
             if (window != 0L) Native.close(window)
             window = 0L
+            done.countDown()
         }
+        done.await(2, TimeUnit.SECONDS)
         onSeen(false)
     }
 
@@ -117,7 +129,7 @@ internal object Native {
 
     @JvmStatic external fun close(window: Long)
 
-    /** Shows a part of the picture. Gives the microseconds that copying took, or less than 0 if the window is not there. */
+    /** Shows a part of the picture. Gives the microseconds that uploading/copying took, or less than 0 if the window is not there. */
     @JvmStatic external fun draw(window: Long, picture: ByteBuffer, stride: Int, width: Int, height: Int, left: Int, top: Int, right: Int, bottom: Int): Int
 }
 

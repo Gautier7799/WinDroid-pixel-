@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# test.sh m4|quota|torn: the graphics tests of ../run.sh, which sets SERIAL, DIR, WINROOT, VM and OUT. What they print
+# test.sh m4|quota|torn|chain: the graphics tests of ../run.sh, which sets SERIAL, DIR, WINROOT, VM and OUT. What they print
 # is the same each time; numbers that differ go to the notes (stderr).
 # In all of them dwm.exe runs without the phone's shell. m4host.dll, in place of mDWM.dll, shows a picture, green at the
 # top and grey at the bottom, and starts m4client.exe. That second process puts a blue rectangle of 400x300 on top
@@ -112,5 +112,21 @@ torn() {
     begin 20
     until_log 'm4client: the shared target is handle' && sleep 2 && rectangle torn 200 300
     stop; finish
+}
+
+# The buffers of a swap chain (gpu.c), drawn by WARP and by the GPU's driver, in a 64-bit and a 32-bit program.
+chain() {
+    local program who
+    for program in gpu gpu32; do
+        for who in 0 $program.exe; do
+            on_device "rm -f $DIR/k.log"
+            echo "--- $program.exe, the GPU is for: $who"
+            VARS="POCKETNT_SCREEN_SIZE=1440x2560 POCKETNT_APISET='$APIS' POCKETNT_GPU=$who POCKETNT_GPU_LACKS=ok" SECONDS_MAX=30 \
+                "$VM" run --system cmd.exe /c "start /b dwm.exe & sleep 3 & C:\\t\\$program.exe chain & echo done" < /dev/null > "$OUT/gfx.txt" 2>&1 &
+            for _ in $(seq 60); do grep -q '^done' "$OUT/gfx.txt" && break; sleep 0.5; done
+            stop; wait
+            grep -E 'drawn by|a frame|^[a-z ]*: [0-9a-f]{8}$' "$OUT/gfx.txt"
+        done
+    done
 }
 "$1"

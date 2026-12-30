@@ -7,9 +7,11 @@
 #include <unistd.h>
 
 #include <algorithm>
+#include <bit>
 #include <climits>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <mutex>
 #include <unordered_map>
 #include <vector>
@@ -167,16 +169,74 @@ static std::u16string fold(std::u16string s) {
     return s;
 }
 
-// The names in a directory, for as long as its modification time stands. Most lookups are for
-// files that are not there, and System32 has thousands that are.
-struct Listing {
-    timespec changed{};
-    bool settled = false;  // read long enough after the last change to have it all
+// The names in a directory, until it changes. Most lookups are for files that are not there, and System32 has thousands that
+// are: every process reads them when it starts. So they lie one after the other in one piece of memory, and a table by their
+// hash says where: with strings in a map it took twice as long, and 400 KB more in every process.
+class Listing {
+public:
+    bool stands(const struct stat& dir) const {
+        return settled_ && changed_.tv_sec == dir.st_ctim.tv_sec && changed_.tv_nsec == dir.st_ctim.tv_nsec;
+    }
+    bool read(const char* dir, const struct stat& sb) {
+        timespec now;
+        clock_gettime(CLOCK_REALTIME, &now);
+        changed_ = sb.st_ctim;
+        settled_ = (now.tv_sec - changed_.tv_sec) * 1000000000ll + now.tv_nsec - changed_.tv_nsec > 50000000;
+        text_.clear();
+        table_.clear();
+        DIR* d = opendir(dir);
+        if (!d) return false;
+        size_t count = 0;
+        for (; const dirent* e = readdir(d); ++count) {
+            text_ += e->d_type == DT_LNK || e->d_type == DT_UNKNOWN ? kLink : kNone;
+            text_.append(e->d_name, std::strlen(e->d_name) + 1);
+        }
+        closedir(d);
+        table_.resize(std::bit_ceil(2 * count + 1));  // at least one place stays free: there every search ends
+        for (size_t at = 0; at < text_.size(); at += std::strlen(&text_[at]) + 1) {
+            const u32 hash = hash_of(&text_[++at]);
+            size_t i = hash;
+            while (table_[i & (table_.size() - 1)].at) ++i;
+            table_[i & (table_.size() - 1)] = {hash, static_cast<u32>(at)};
+        }
+        return true;
+    }
+    // comp without regard to case. If two names differ in nothing else, the one that came first. link: it may be one.
+    const char* find(const std::string& comp, bool& link) const {
+        if (table_.empty()) return nullptr;
+        const u32 hash = hash_of(comp.c_str());
+        const std::u16string want = fold(widen(comp));
+        for (size_t i = hash;; ++i) {
+            const Name& n = table_[i & (table_.size() - 1)];
+            if (!n.at) return nullptr;
+            if (n.hash != hash || fold(widen(&text_[n.at])) != want) continue;
+            link |= text_[n.at - 1] == kLink;
+            return &text_[n.at];
+        }
+    }
+
+private:
+    static constexpr char kNone = 'f', kLink = 'l';
     struct Name {
-        std::string text;
-        bool link;  // may be one
+        u32 hash = 0, at = 0;  // where it begins in the text; 0: no name
     };
-    std::unordered_map<std::u16string, Name> names;
+    static u32 hash_of(const char* name) {  // the same for names that are equal without regard to case
+        u32 h = 2166136261;
+        auto add = [&](char16_t c) { h = (h ^ (c >= u'a' && c <= u'z' ? c - 32 : c)) * 16777619; };
+        for (const char* c = name; *c; ++c) {
+            if (static_cast<signed char>(*c) >= 0) {
+                add(static_cast<char16_t>(*c));
+                continue;
+            }
+            for (char16_t w : widen(c)) add(w);
+            break;
+        }
+        return h;
+    }
+    timespec changed_{};    // when the host says so: programs can set the time of modification back, as installers do
+    bool settled_ = false;  // read long enough after the last change to have it all
+    std::string text_;  // for each name a letter that says whether it may be a link, the name, and a 0
+    std::vector<Name> table_;
 };
 static std::mutex g_listings_mu;
 static std::unordered_map<std::string, Listing> g_listings;
@@ -190,32 +250,20 @@ static bool find_entry(const std::string& dir, const std::string& comp, std::str
         link |= S_ISLNK(sb.st_mode);
         return true;
     }
-    if (stat(dir.empty() ? "/" : dir.c_str(), &sb) != 0) return false;
-    std::u16string want = fold(widen(comp));
+    const char* const path = dir.empty() ? "/" : dir.c_str();
+    if (stat(path, &sb) != 0) return false;
     std::lock_guard lk(g_listings_mu);
     if (g_listings.size() > 512) g_listings.clear();
     Listing& l = g_listings[dir];
-    if (!l.settled || l.changed.tv_sec != sb.st_mtim.tv_sec || l.changed.tv_nsec != sb.st_mtim.tv_nsec) {
-        timespec now;
-        clock_gettime(CLOCK_REALTIME, &now);
-        l.changed = sb.st_mtim;
-        l.settled = (now.tv_sec - sb.st_mtim.tv_sec) * 1000000000ll + now.tv_nsec - sb.st_mtim.tv_nsec > 50000000;
-        l.names.clear();
-        DIR* d = opendir(dir.empty() ? "/" : dir.c_str());
-        if (!d) return false;
-        while (dirent* e = readdir(d))
-            l.names.emplace(fold(widen(e->d_name)), Listing::Name{e->d_name, e->d_type == DT_LNK || e->d_type == DT_UNKNOWN});
-        closedir(d);
-    }
-    auto it = l.names.find(want);
-    if (it == l.names.end()) return false;
-    out = it->second.text;
-    link |= it->second.link;
+    if (!l.stands(sb) && !l.read(path, sb)) return false;
+    const char* name = l.find(comp, link);
+    if (!name) return false;
+    out = name;
     return true;
 }
 
 static bool device_name(const std::u16string& name, std::u16string& dev) {
-    static const char16_t* devs[] = {u"NUL", u"CON", u"CONIN$", u"CONOUT$", u"CONERR$", u"Nsi", u"MountPointManager", u"PntSpeaker", u"PntCamera", u"PntAndroid",
+    static const char16_t* devs[] = {u"NUL", u"CON", u"CONIN$", u"CONOUT$", u"CONERR$", u"Nsi", u"MountPointManager", u"PntSpeaker", u"PntMicrophone", u"PntCamera", u"PntVideo", u"PntAndroid",
                                      u"SecMgr", u"WFPDev", u"WfpAle", u"NXTIPSECDevice", u"IPSECDOSPDevice", u"WMIDataDevice", u"NDIS"};
     for (auto* d : devs) {
         if (ieq(name, d)) {
@@ -271,6 +319,10 @@ NTSTATUS resolve_nt_path(const std::u16string& nt_in, ResolvedPath& out) {
         }
         if (ieq(rest, u"PntRil")) {  // nt/ril.cpp
             out.device = u"PntRil";
+            return st::SUCCESS;
+        }
+        if (ieq(rest, u"ROOT#PNTVIB#0000#{825e8fd3-6467-4a5b-abfb-bb010734ff4d}")) {  // nt/haptics.cpp
+            out.device = u"PntVib";
             return st::SUCCESS;
         }
         if (starts_with_i(rest, u"PIPE\\")) {  // \\.\pipe\name

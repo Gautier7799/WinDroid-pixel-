@@ -1,4 +1,4 @@
-// The part of Direct3D's driver interface this driver needs: Direct3D 11.0, as Microsoft
+// The part of Direct3D's driver interface this driver needs: Direct3D 11.0 and 11.1, as Microsoft
 // documents it for user-mode display drivers (d3d10umddi.h, dxgiddi.h, d3dumddi.h).
 #pragma once
 #include <windows.h>
@@ -37,9 +37,17 @@ enum Fn {
     CsSetShaderResources, CsSetSamplers, CsSetConstantBuffers, CalcPrivateUnorderedAccessViewSize, CreateUnorderedAccessView,
     DestroyUnorderedAccessView, ClearUnorderedAccessViewUint, ClearUnorderedAccessViewFloat, CsSetUnorderedAccessViews, Dispatch,
     DispatchIndirect, SetResourceMinLOD, CopyStructureCount, RecycleCommandList, RecycleCreateCommandList, RecycleCreateDeferredContext,
-    RecycleDestroyCommandList, kFunctions
+    RecycleDestroyCommandList, kFunctions,
+    // D3D11_1DDI_DEVICEFUNCS goes on with these. Some of the others get more there: constant buffers a range each, updates and
+    // copies a word of flags at the end, Flush flags and an answer, and the descriptions of blending and rasterizing are longer.
+    Discard = kFunctions, AssignDebugBinary, DynamicConstantBufferMapNoOverwrite, CheckDirectFlipSupport, ClearView, kFunctions11_1
 };
-static_assert(kFunctions == 150);
+static_assert(kFunctions == 150 && kFunctions11_1 == 155);
+
+// What the runtime asks for by D3D11_CREATE_DEVICE_VIDEO_SUPPORT it accepts only from a driver with 11.1 or later. Media
+// Foundation asks for it, and with it the camera, and Office.
+constexpr UINT kDirect3D11_1 = 0x000B000F;  // CreateDeviceArgs::interface_version
+constexpr UINT64 kVersions[] = {0x000B000F0000000A, 0x000B000A00020009};  // the best one first
 
 struct AdapterFuncs {  // D3D10_2DDI_ADAPTERFUNCS
     SIZE_T (*CalcPrivateDeviceSize)(Handle adapter, const UINT* versions);
@@ -73,5 +81,5 @@ struct CreateDeviceArgs {  // D3D10DDIARG_CREATEDEVICE
     Handle core;
     void* const* core_callbacks;  // D3D11DDI_CORELAYER_DEVICECALLBACKS
     UINT flags;
-    void* sub_object;
+    void** sub_object;  // from 11.1 on: gets the function that hands out those for video, or null
 };

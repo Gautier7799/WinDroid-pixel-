@@ -33,8 +33,17 @@ class Link(private val name: String, private var width: Int, private var height:
         /** What Windows wants of the phone's cameras; see [Camera.take]. The descriptor is the listener's from now on. */
         fun onCamera(line: String, memory: FileDescriptor?)
 
+        /** Whether a Windows program records; see [Microphone.take]. The descriptor is the listener's from now on. */
+        fun onMicrophone(line: String, memory: FileDescriptor?)
+
+        /** A Windows program wants to see a film; see [Films.take]. The descriptor is the listener's from now on. */
+        fun onFilms(memory: FileDescriptor?)
+
         /** What Windows wants of the phone's Wi-Fi; see [Wifi.take]. */
         fun onWifi(line: String)
+
+        /** Windows wants the phone to vibrate, or to stop; see [Motor.take]. */
+        fun onMotor(line: String)
 
         /** Requested sampling intervals, in the order of the Android sensor inventory. */
         fun onSensors(from: Link, intervals: String)
@@ -88,6 +97,9 @@ class Link(private val name: String, private var width: Int, private var height:
         synchronized(this) { told[line[0]] = line }
         send(line)
     }
+
+    /** Something of this moment only, like `W back`: it does not take the place of the last line of its kind. */
+    fun sendLine(line: String) = send(line)
 
     fun key(code: Int, down: Boolean) = send("k $code ${if (down) 1 else 0}")
 
@@ -193,6 +205,10 @@ class Link(private val name: String, private var width: Int, private var height:
                     map(text, descriptor ?: throw IOException("a frame without its memory"))
                 } else if (text.startsWith("c ")) {
                     listener.onCamera(text, descriptor)
+                } else if (text.startsWith("R ")) {
+                    listener.onMicrophone(text, descriptor)
+                } else if (text.startsWith("F ")) {
+                    listener.onFilms(descriptor)
                 } else if (text == "a +") {
                     sound.louder()
                 } else if (text.startsWith("a ")) { // "a 1": Windows begins to play, "a 0": it stops
@@ -230,9 +246,10 @@ class Link(private val name: String, private var width: Int, private var height:
                 listener.onFrame(f, Rect(x, y, x + w, y + h).apply { if (!intersect(0, 0, f.width, f.height)) setEmpty() })
             }
             line.startsWith("x ") -> listener.onEnded(line != "x 0")
-            line.startsWith("W ") -> listener.onWifi(line)
+            line.startsWith("s W ") -> listener.onWifi(line.substring(2))
             line.startsWith("M ") -> listener.onSensors(this, line.drop(2))
             line.startsWith("t ") -> line.split(" ").let { listener.onColors(it[1] == "1", it[2].toInt() or (0xFF shl 24)) }
+            line.startsWith("V ") -> listener.onMotor(line)
             // The rest is for desktop programs: the caret, the clipboard, a list of windows, sound recording.
         }
     }
