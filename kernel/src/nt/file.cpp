@@ -882,8 +882,7 @@ NTSYS(NtSetInformationFile) {
                 name = static_cast<File*>(r.get())->nt_path + u"\\" + name;
             }
             ResolvedPath rp;
-            // Never redirect rename targets onto the 1440x2560 fallback asset.
-            s = resolve_nt_path(name, rp, false);
+            s = resolve_nt_path(name, rp);
             if (!nt_success(s)) return s;
             if (rp.exists && !replace) return st::OBJECT_NAME_COLLISION;
             if (rp.exists && rp.host != f->host_path && !file_can_be_replaced(rp.host)) return st::ACCESS_DENIED;
@@ -910,7 +909,7 @@ static NTSTATUS query_attributes(u64 attrs, bool full, u64 out) {
     NTSTATUS s = object_path(attrs, path);
     if (!nt_success(s)) return s;
     ResolvedPath rp;
-    s = resolve_nt_path(path, rp);
+    s = resolve_nt_path(path, rp, true);
     PN_TRACE("    attributes of %s", narrow(path).c_str());
     if (!nt_success(s)) return s;
     if (!rp.device.empty()) return st::OBJECT_NAME_NOT_FOUND;
@@ -1168,8 +1167,7 @@ NTSYS(NtDeleteFile) {
     NTSTATUS s = object_path(c.arg(0), path);
     if (!nt_success(s)) return s;
     ResolvedPath rp;
-    // Never redirect deletes to the 1440x2560 fallback asset.
-    s = resolve_nt_path(path, rp, false);
+    s = resolve_nt_path(path, rp);
     if (!nt_success(s)) return s;
     if (!rp.exists) return st::OBJECT_NAME_NOT_FOUND;
     struct stat sb;

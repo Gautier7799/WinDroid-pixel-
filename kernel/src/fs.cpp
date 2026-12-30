@@ -392,8 +392,10 @@ NTSTATUS resolve_nt_path(const std::u16string& nt_in, ResolvedPath& out, bool al
     bool link = false;  // whether there may be one on the way
     // Windows 10 Mobile only ships _Res_1440x2560 UIX asset DLLs and folders. When running at another
     // resolution, fall back to the 1440x2560 asset if the exact <W>x<H> resource does not exist on disk.
+    // Only where Windows and its programs are: anybody else's file of such a name is there or it is not.
+    const bool has_assets = allow_res_fallback && !(g_config.screen_w == 1440 && g_config.screen_h == 2560) && volume->letter == u'C' &&
+                            comps.size() > 1 && (ieq(comps[0], u"Windows") || ieq(comps[0], u"Programs"));
     auto res_fallback = [](const std::string& name, bool last, std::string& alt) -> bool {
-        if (g_config.screen_w == 1440 && g_config.screen_h == 2560) return false;
         auto is_digit = [](char c) { return c >= '0' && c <= '9'; };
         auto parse_wxh = [&](size_t start, size_t end) -> bool {
             size_t x = name.npos;
@@ -436,7 +438,7 @@ NTSTATUS resolve_nt_path(const std::u16string& nt_in, ResolvedPath& out, bool al
         bool last = k + 1 == comps.size();
         if (find_entry(dir == "/" ? "" : cur, name, real, link)) {
             cur = cur + "/" + real;
-        } else if (allow_res_fallback && res_fallback(name, last, alt) && find_entry(dir == "/" ? "" : cur, alt, real, link)) {
+        } else if (has_assets && res_fallback(name, last, alt) && find_entry(dir == "/" ? "" : cur, alt, real, link)) {
             PN_INFO("[fs] res fallback %s -> %s", name.c_str(), real.c_str());
             cur = cur + "/" + real;
         } else {
