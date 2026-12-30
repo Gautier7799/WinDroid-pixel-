@@ -70,6 +70,9 @@
     <string name="aot_confirm_title">重新预编译 32 位系统库？</string>
     <string name="aot_confirm_message">将重启 Windows、清空现有缓存并从头重新编译所有 32 位 DLL/EXE 文件。需要几分钟和最多 15 GB 存储空间。</string>
     <string name="aot_confirm_action">立即编译</string>
+    <string name="sensors">传感器</string>
+    <string name="share_sensors">与 Windows 共享手机传感器</string>
+    <string name="share_sensors_about">Windows 在前台并获得焦点时，应用可按需读取运动、方向、光线、气压和距离传感器。开启后需重启 Windows。关闭后立即停止共享。</string>
     <string name="verbose_log">详细内核日志</string>
     <string name="verbose_log_about">输出详细日志（会降低性能，下次启动时生效）</string>
     <string name="turn_off">关机</string>

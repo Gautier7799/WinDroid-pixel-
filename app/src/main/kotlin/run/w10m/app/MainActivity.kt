@@ -79,6 +79,7 @@ class MainActivity : Activity() {
             applyDisplayRefreshRate()
             // The page before this one can lose its surface after this one has got its own; Windows would stop drawing.
             if (session.page === this) session.seen(yes)
+            updateSensors()
         }
         screen.onTouch = { ms, fingers ->
             if (session.state == Session.State.Running) session.link?.touch(ms, fingers)
@@ -88,7 +89,10 @@ class MainActivity : Activity() {
             if (session.windows.showFps) countHudFrame()
         }
         session.frame?.let { screen.show(it) }
-        session.onState = ::show
+        session.onState = {
+            show(it)
+            updateSensors()
+        }
         session.onNewColors = { show(session.state) }
         volumeControlStream = android.media.AudioManager.STREAM_MUSIC
         session.onSoundHint = { h ->
@@ -98,6 +102,7 @@ class MainActivity : Activity() {
             }
             runOnUiThread { Toast.makeText(this, text, Toast.LENGTH_LONG).show() }
         }
+        root.viewTreeObserver.addOnWindowFocusChangeListener { updateSensors() }
         session.camera.onAsk = ::askForCamera
         session.microphone.onAsk = ::askForMicrophone
         session.wifi.onAsk = ::askForNames
@@ -186,6 +191,7 @@ class MainActivity : Activity() {
         super.onPause()
         resumed = false
         updater.onActivityPaused(this)
+        updateSensors()
     }
 
     override fun onResume() {
@@ -199,6 +205,13 @@ class MainActivity : Activity() {
         askForMicrophone()
         askForNames()
         updater.onActivityResumed(this)
+        updateSensors()
+    }
+
+    /** Readings go to Windows only while this page shows it and has the focus. */
+    private fun updateSensors() {
+        if (session.page !== this) return
+        session.sensors.foreground(resumed && hasWindowFocus() && surfaceReady && session.state == Session.State.Running)
     }
 
     private fun updateFpsHud() {
@@ -379,6 +392,7 @@ class MainActivity : Activity() {
             session.page = null
             session.onState = {}
             session.onNewColors = {}
+            session.sensors.foreground(false)
             session.onSoundHint = {}
             session.camera.onAsk = {}
             session.microphone.onAsk = {}

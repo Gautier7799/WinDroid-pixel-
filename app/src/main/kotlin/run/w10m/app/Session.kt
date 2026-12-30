@@ -90,6 +90,7 @@ class Session private constructor(private val context: Context) : Link.Listener 
     private val films = Films()
     val wifi = Wifi(context)
     private val motor = Motor(context)
+    internal val sensors = PhoneSensors(context, main) { link?.sample(it) }
     private var process: Process? = null
     @Volatile private var bgAotProcess: Process? = null
     private var lastAppInstallStamp: String? = null
@@ -400,6 +401,7 @@ class Session private constructor(private val context: Context) : Link.Listener 
             device = Device(context, main, l::tell).apply { seen(visible); start() }
             camera.begin(l::tell)
             wifi.begin(l::tell, l::sendLine)
+            if (windows.shareSensors && !settingUp) sensors.begin(l::tell)
         }
         windows.checkRemoteImageUpdateInBackground()
         watchSetup(mine)
@@ -488,6 +490,7 @@ class Session private constructor(private val context: Context) : Link.Listener 
         if (state != State.Running || link == null) return stop()
         val mine = round
         become(State.Closing)
+        sensors.end()
         awake.acquire(CLOSING + 10_000)
         link.turnOff()
         main.postDelayed({
@@ -538,6 +541,7 @@ class Session private constructor(private val context: Context) : Link.Listener 
         device = null
         camera.end()
         wifi.end()
+        sensors.end()
         link?.close()
         link = null
         sound?.stop()
@@ -593,11 +597,16 @@ class Session private constructor(private val context: Context) : Link.Listener 
         }
     }
 
-    override fun onGone() {
+    override fun onSensors(from: Link, intervals: String) {
+        main.post { if (from === link) sensors.demand(intervals) }
+    }
+
+    override fun onGone(from: Link) {
         camera.gone()
         microphone.gone()
         films.gone()
         motor.stop()
+        main.post { if (from === link) sensors.disconnected() }
     }
 
     override fun onEnded(restart: Boolean) {

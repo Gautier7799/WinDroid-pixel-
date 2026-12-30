@@ -71,6 +71,9 @@
     <string name="aot_confirm_title">Pre-compile 32-bit libraries?</string>
     <string name="aot_confirm_message">Windows will restart, clear the existing cache, and recompile all 32-bit DLL and EXE files from scratch. This takes several minutes and up to 15 GB of storage.</string>
     <string name="aot_confirm_action">Compile now</string>
+    <string name="sensors">Sensors</string>
+    <string name="share_sensors">Share phone sensors with Windows</string>
+    <string name="share_sensors_about">Windows apps can request motion, orientation, light, pressure and proximity while Windows has focus. Restart Windows to enable. Turning this off stops sharing immediately.</string>
     <string name="verbose_log">Verbose kernel log</string>
     <string name="verbose_log_about">Writes detailed logs (reduces performance; applies from the next start)</string>
     <string name="turn_off">Turn off</string>

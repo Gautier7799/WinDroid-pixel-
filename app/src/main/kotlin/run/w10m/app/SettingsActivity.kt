@@ -409,6 +409,11 @@ class SettingsActivity : Activity() {
             addView(aotSummary, look.full(4))
             addView(aotButton, look.own(10))
             toggle(R.string.verbose_log, R.string.verbose_log_about, session.windows.verboseLog) { session.windows.verboseLog = it }
+            heading(R.string.sensors)
+            toggle(R.string.share_sensors, R.string.share_sensors_about, session.windows.shareSensors) { on ->
+                session.windows.shareSensors = on
+                if (!on) session.sensors.end()
+            }
         }
     }
 

@@ -35,6 +35,7 @@
 #include "haptics.hpp"
 #include "ndis.hpp"
 #include "mount.hpp"
+#include "motion.hpp"
 #include "ril.hpp"
 #include "wifi.hpp"
 #include "nsi.hpp"
@@ -267,6 +268,12 @@ static NTSTATUS open_file(Call& c, u64 handle_out, u32 access, u64 attrs, u64 io
         else if (d == u"PNTCAMERA") f = make_fd_file(-1, false, Device::Camera);  // nt/camera.cpp
         else if (d == u"PNTVIDEO") f = make_fd_file(-1, false, Device::Video);  // nt/video.cpp
         else if (d == u"PNTANDROID") f = make_fd_file(-1, false, Device::Android);
+        else if (windows_mobile() && d.starts_with(u"ROOT#PNTMOTION#")) {
+            // WinRT opens sensor interfaces as the app itself. No client, including
+            // a service, needs write access or can change another reader's settings.
+            if (wants_write(access) || only_identifies()) return st::ACCESS_DENIED;
+            f = motion_open(d);
+        }
         else if (d == u"MMCSS\\MMTHREAD" || d == u"MMCSS\\TASKINDEX")
             opened = mmcss_open(*(f = make_fd_file(-1, false, Device::Mmcss)), d == u"MMCSS\\MMTHREAD", ea, ea_len);
         else if (d == u"HARDDISK0\\DR0") f = make_fd_file(-1, false, Device::RawDisk);  // nt/disk.cpp
@@ -461,6 +468,7 @@ NTSYS(NtReadFile) {
     ssize_t n;
     if (f->dev == Device::RawDisk || static_cast<DiskPart>(f->part) == DiskPart::Volume) return st::INVALID_DEVICE_REQUEST;  // no sectors
     if (f->dev == Device::Afd) return afd_read_write(c, f, false);
+    if (f->dev == Device::Motion) return motion_read(c, f, buf, len);
     if (f->dev == Device::Wifi) return wifi_read(c, f, buf, len);
     if (f->dev == Device::Ril) return ril_read(c, f, buf, len);
     if (f->dev == Device::Pipe && f->sock) return pipe_read(c, f, buf, len);
@@ -1234,6 +1242,7 @@ NTSYS(NtDeviceIoControlFile) {
         if (s < 0xC0000000) complete_io(c, c.arg(1), c.arg(4), s, info);
         return s;
     }
+    if (f->dev == Device::Motion) return motion_ioctl(c, f, c.arg32(5), c.arg(6), c.arg32(7), c.arg(8), c.arg32(9));
     if (f->dev == Device::Wifi) return wifi_ioctl(c, f, c.arg32(5), c.arg(6), c.arg32(7), c.arg(8), c.arg32(9));
     if (f->dev == Device::Pcw) return pcw_ioctl(c, f, c.arg32(5), c.arg(6), c.arg32(7), c.arg(8), c.arg32(9));
     if (f->dev == Device::Wmi) return wmi_ioctl(c, f, c.arg32(5), c.arg(6), c.arg32(7), c.arg(8), c.arg32(9));

@@ -75,6 +75,10 @@ class Windows(private val context: Context) {
         get() = choices.getBoolean("show_fps", false)
         set(on) = choices.edit().putBoolean("show_fps", on).apply()
 
+    var shareSensors: Boolean
+        get() = choices.getBoolean("shareSensors", false)
+        set(on) = choices.edit().putBoolean("shareSensors", on).apply()
+
     /** Whether to pass `-v` verbose logging to the kernel (off by default to reduce I/O overhead). */
     var verboseLog: Boolean
         get() = choices.getBoolean("verbose_log", false)
