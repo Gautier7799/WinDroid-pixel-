@@ -65,6 +65,7 @@ class Session private constructor(private val context: Context) : Link.Listener 
     @Volatile private var visible = false
     val camera = Camera(context)
     val microphone = Microphone(context)
+    private val films = Films()
     val wifi = Wifi(context)
     private val motor = Motor(context)
     private var process: Process? = null
@@ -154,7 +155,14 @@ class Session private constructor(private val context: Context) : Link.Listener 
     /** Whether Windows has to shut down for that first. */
     val on get() = state == State.Running || state == State.Starting
 
+    /** Until its processes are waited for, the next Windows would cut this one off while it saves, or run beside it. */
+    private val stillCloses get() = state == State.Closing && process != null
+
     private fun whenOff(what: () -> Unit) {
+        if (stillCloses) {
+            next = what
+            return
+        }
         if (!on) return what()
         next = what
         turnOff()
@@ -306,6 +314,11 @@ class Session private constructor(private val context: Context) : Link.Listener 
     }
 
     fun start() {
+        if (stillCloses) {
+            // Whatever waits already starts Windows as well.
+            if (next == null) next = ::start
+            return
+        }
         val mine = ++round
         windows.unfit()?.let { return become(State.Failed(it)) }
         if (!windows.packed) {
@@ -417,6 +430,8 @@ class Session private constructor(private val context: Context) : Link.Listener 
         if (busy != settingUp) {
             Log.i(TAG, if (busy) "Windows sets itself up" else "Windows has set itself up")
             settingUp = busy
+            onState(state)
+            watchers.toList().forEach { it(state) }
             SessionService.update(context)
             if (!busy && visible && windows.soundComesLater()) Toast.makeText(context, R.string.sound_later, Toast.LENGTH_LONG).show()
         }
@@ -472,6 +487,7 @@ class Session private constructor(private val context: Context) : Link.Listener 
      * About 20 s of it are one service that waits for a modem (UserDataSvc, 02-kernel.md).
      */
     fun turnOff() {
+        if (state == State.Closing) return
         val link = link
         if (state != State.Running || link == null) return stop()
         val mine = round
@@ -483,6 +499,18 @@ class Session private constructor(private val context: Context) : Link.Listener 
             Log.w(TAG, "Windows did not end by itself")
             stop()
         }, CLOSING)
+    }
+
+    // Only a power action from Settings should uncover Windows. Image changes and AOT work
+    // have their own progress pages. A confirmation must still refer to the same session.
+    var showFarewell = false
+        private set
+
+    fun confirmPower(current: Link, restart: Boolean): Boolean {
+        if (link !== current || state != State.Running || goesOn || restart && settingUp) return false
+        showFarewell = !settingUp && frame != null
+        if (restart) whenOff(::start) else turnOff()
+        return showFarewell
     }
 
     fun stop() = stop(false)
@@ -519,6 +547,7 @@ class Session private constructor(private val context: Context) : Link.Listener 
         sound?.stop()
         sound = null
         frame = null
+        showFarewell = false
         settingUp = false
         awake.release()
         process?.let { ending = Thread { windows.end(it, byItself) }.apply { start() } }
@@ -553,6 +582,8 @@ class Session private constructor(private val context: Context) : Link.Listener 
 
     override fun onMicrophone(line: String, memory: java.io.FileDescriptor?) = microphone.take(line, memory)
 
+    override fun onFilms(memory: java.io.FileDescriptor?) = films.take(memory)
+
     override fun onWifi(line: String) = wifi.take(line)
 
     override fun onMotor(line: String) = motor.take(line)
@@ -569,6 +600,7 @@ class Session private constructor(private val context: Context) : Link.Listener 
     override fun onGone() {
         camera.gone()
         microphone.gone()
+        films.gone()
         motor.stop()
     }
 
