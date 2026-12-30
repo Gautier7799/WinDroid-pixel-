@@ -622,6 +622,9 @@ public:
     }
     operator u64() const { return at_; }
     u64 size() const { return size_at_; }
+    void back_id() {
+        if (theirs_) gp<u32>(theirs_)[4] = *gp<u32>(at_ + pm::MessageId);
+    }
     void back(NTSTATUS s) {
         if (!theirs_) return;
         if (size_ && (s == st::SUCCESS || s == st::BUFFER_TOO_SMALL)) *gp<u64>(size_) = wide_size_ - std::min<u64>(wide_size_, kLess);
@@ -1728,7 +1731,8 @@ NTSYS(NtAlpcSendWaitReceivePort) {
     MessageCopy out(c.arg(2), 0, flags, true), in(c.arg(4), c.arg(5), flags, false);
     MessageAttributes sent(c.arg(3), flags & kFrom32), received(c.arg(6), flags & kFrom32);
     NTSTATUS s = alpc_exchange(c, c.arg(0), flags & ~(kFrom32 | kWideHeader), out, sent, in, in.size(), received, c.arg(7));
-    sent.back(ATTR_SECURITY);  // it may have asked for a context
+    sent.back(ATTR_SECURITY | ATTR_CONTEXT);  // it may have asked for a security context or message id
+    out.back_id();
     in.back(s);
     if (s == st::SUCCESS && c.arg(4)) received.back();
     g_low_views.sweep();
