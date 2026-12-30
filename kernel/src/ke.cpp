@@ -596,11 +596,17 @@ void critical_thread_ended(u64 tid, u32 status) {
     critical_end(*p, tid, status);
 }
 
+static bool thread_of(i32 host_pid, u64 tid) {
+    const u64 who = static_cast<u64>(host_pid) << 32 | tid / 8;
+    const ThreadRecord* all = thread_records();
+    return std::any_of(all, all + kThreadRecords, [&](const ThreadRecord& r) { return r.who.load(std::memory_order_relaxed) == who; });
+}
+
 // Takes from a process what it has; lock held. Its slot is free afterwards.
 static void take_all(int slot, u32 status) {
     State& s = state();
     Slot& its = s.slots[slot];
-    const u64 bit = 1ull << slot, pid = static_cast<u64>(its.host_pid) * 8;
+    const u64 bit = 1ull << slot;
     u64 wake = 0;
     if (its.process) {
         if (its.process->kept.critical || its.process->kept.critical_threads) critical_end(*its.process, 0, status);
@@ -608,16 +614,20 @@ static void take_all(int slot, u32 status) {
         its.process->ended = true;
         leave_jobs(its.process);
     }
+    // What its threads have, also without a handle to it. Linux knows nothing of the threads of one that was killed: their
+    // records do.
+    for (Cell* c = s.mutants; c; c = c->mnext)
+        if (c->owner && thread_of(its.host_pid, c->owner)) {
+            c->owner = 0;
+            c->recursion = 0;
+            c->abandoned = true;
+            wake |= c->holders;
+        }
     for (Cell *c = s.cells, *next; c; c = next) {
         // What goes with this one (the messages of a port, with the handles in them) may take others along, but not the next.
         next = c->next;
         if (next) ++next->in_flight;
         const bool mine = c->holders & bit;
-        if (mine && c->type == ObjType::Mutant && c->owner && process_of_thread(c->owner) == pid) {
-            c->owner = 0;
-            c->recursion = 0;
-            c->abandoned = true;
-        }
         if (mine) wake |= c->holders;
         if (mine || (!c->holders && !c->in_flight.load())) drop(c, bit);
         if (next) --next->in_flight;
