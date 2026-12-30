@@ -6,6 +6,7 @@ import android.app.Dialog
 import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.content.res.Configuration
 import android.content.res.ColorStateList
 import android.graphics.Color
 import android.graphics.Typeface
@@ -15,7 +16,6 @@ import android.os.Build
 import android.os.Bundle
 import android.os.SystemClock
 import android.provider.Settings
-import android.view.Display
 import android.view.Gravity
 import android.view.KeyEvent
 import android.view.Surface
@@ -71,7 +71,8 @@ class MainActivity : Activity() {
 
         session.page = this
         screen.onSeen = { yes ->
-            if (yes) applyDisplayRefreshRate()
+            surfaceReady = yes
+            applyDisplayRefreshRate()
             // The page before this one can lose its surface after this one has got its own; Windows would stop drawing.
             if (session.page === this) session.seen(yes)
         }
@@ -157,7 +158,14 @@ class MainActivity : Activity() {
         menu.alpha = if (windows && !beside) 0.5f else 1f
     }
 
+    /** The picture has its surface. Android takes it away when nothing of the page is to be seen any more, not for a question over it. */
+    private var surfaceReady = false
     private var resumed = false
+
+    override fun onMultiWindowModeChanged(inMultiWindow: Boolean, config: Configuration) {
+        super.onMultiWindowModeChanged(inMultiWindow, config)
+        if (::screen.isInitialized) applyDisplayRefreshRate()
+    }
 
     /**
      * Android's own list of networks, in a panel over Windows, or as a page where Android has no such panel. False: it does not open.
@@ -216,28 +224,37 @@ class MainActivity : Activity() {
         }
     }
 
-    /** Detects the display's max refresh rate and requests the matching high-refresh display mode & Surface rate. */
+    /**
+     * Finds the display's highest rate, for Auto and before the kernel starts, and asks for the chosen rate while Windows runs and is seen.
+     * A question or Android's own bar over Windows does not end that: Windows goes on behind it, and the rate would change to and fro.
+     */
     private fun applyDisplayRefreshRate() {
-        val d: Display = display ?: return
-        val current = d.mode ?: return
-        val sameSize = d.supportedModes.filter {
+        val d = display
+        val current = d?.mode
+        val modes = if (current == null) emptyList() else d.supportedModes.filter {
             it.physicalWidth == current.physicalWidth && it.physicalHeight == current.physicalHeight
         }.ifEmpty { listOf(current) }
-        val maxHz = sameSize.maxOf { kotlin.math.round(it.refreshRate).toInt() }.coerceIn(30, 240)
-        session.displayMaxRefreshRate = maxHz
-        val targetHz = session.targetRefreshRate()
-        val chosen = sameSize.minByOrNull { kotlin.math.abs(it.refreshRate - targetHz) } ?: current
-        if (window.attributes.preferredDisplayModeId != chosen.modeId) {
-            window.attributes = window.attributes.apply { preferredDisplayModeId = chosen.modeId }
+        if (modes.isNotEmpty()) {
+            session.displayMaxRefreshRate = modes.maxOf { kotlin.math.round(it.refreshRate).toInt() }.coerceIn(30, 240)
         }
+
+        val active = surfaceReady && !isInMultiWindowMode && session.state == Session.State.Running
+        val hz = if (active && modes.isNotEmpty()) session.targetRefreshRate() else 0
+        val mode = if (hz == 0) 0 else modes.minBy { kotlin.math.abs(it.refreshRate - hz) }.modeId
+        val attrs = window.attributes
+        if (attrs.preferredDisplayModeId != mode) {
+            attrs.preferredDisplayModeId = mode
+            window.attributes = attrs
+        }
+
         val surface = screen.holder.surface
-        if (surface != null && surface.isValid) {
-            runCatching {
-                surface.setFrameRate(
-                    targetHz.toFloat(),
-                    Surface.FRAME_RATE_COMPATIBILITY_FIXED_SOURCE,
-                    Surface.CHANGE_FRAME_RATE_ONLY_IF_SEAMLESS,
-                )
+        if (surfaceReady && surface.isValid) {
+            try {
+                // This is interactive content. Zero clears the previous request on a live surface.
+                surface.setFrameRate(hz.toFloat(), Surface.FRAME_RATE_COMPATIBILITY_DEFAULT,
+                    Surface.CHANGE_FRAME_RATE_ONLY_IF_SEAMLESS)
+            } catch (_: IllegalStateException) {
+                // A replacement surface gets the current request in surfaceChanged.
             }
         }
     }
@@ -391,6 +408,7 @@ class MainActivity : Activity() {
         Look.dress(this, light = look.colors.light && !fullscreen)
         window.insetsController?.apply { if (fullscreen) hide(WindowInsets.Type.systemBars()) else show(WindowInsets.Type.systemBars()) }
         placeMenu()
+        applyDisplayRefreshRate()
         updateFpsHud()
         if (s is Session.State.Unpacking || closing) window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) else window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
     }
