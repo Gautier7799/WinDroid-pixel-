@@ -111,26 +111,6 @@ constexpr char16_t kVolume[] = u"MediaPlusVolume";
 }  // namespace
 
 void value_was_set(const RegNode& key, const std::u16string& name, u32 type, const void* data, size_t size) {
-    // AudioEndpointBuilder writes KSNODETYPE_HDMI_INTERFACE ({D1B9CC2A-...}) onto plugin Render endpoints on creation,
-    // which causes W10M AudioSrvPolicyManager.dll to skip speaker routing and leave the 21 audio WNF states
-    // unpublished (breaking PhoneAudioSes.dll!ActivateAudioInterface on fresh drives too).
-    if (type == reg::REG_SZ && size >= 2 && upcase(name) == u"{1DA5D803-D492-4EDD-8C23-E0C0FFEE7F0E},8") {
-        std::u16string val(size / 2, 0);
-        std::memcpy(val.data(), data, val.size() * 2);
-        while (!val.empty() && val.back() == 0) val.pop_back();
-        if (upcase(val) == u"{D1B9CC2A-F519-417F-91C9-55FA65481001}") {
-            RegistryLock lk;
-            const std::u16string path = reg_path(key);
-            if (upcase(path).find(u"\\MMDEVICES\\AUDIO\\RENDER\\") != std::u16string::npos) {
-                std::shared_ptr<RegNode> node;
-                if (nt_success(reg_open(path, false, node))) {
-                    constexpr char16_t kSpeaker[] = u"{DFF21CE1-F70F-11D0-B917-00A0C9223196}";
-                    reg_set_value(*node, name, reg::REG_SZ, reinterpret_cast<const u8*>(kSpeaker), sizeof kSpeaker);
-                }
-            }
-        }
-        return;
-    }
     if (name.size() != std::size(kVolume) - 1 || upcase(name) != upcase(kVolume) || type != reg::REG_DWORD || size != 4 || !shared()) return;
     if (upcase(reg_path(key)) != upcase(kVolumes)) return;
     u32 v;
@@ -273,16 +253,6 @@ static void announce_saved_endpoints(const std::u16string& name, bool records) {
                 reg_load(*props);
                 const std::u16string dev_id = read_reg_str(reg_value(*props, u"{9c119480-ddc2-4954-a150-5bd240d454ad},2"));
                 if (dev_id.empty() || upcase(dev_id).find(u"SWD\\MMDEVAPI\\") != 0) continue;
-                // Rewrite persisted PNTSPEAKER endpoints that still carry KSNODETYPE_HDMI_INTERFACE from earlier sessions.
-                if (!records) {
-                    const std::u16string pnp_if = upcase(read_reg_str(reg_value(*props, u"{12d83bd7-cf12-46be-8540-812710d3021c},3")));
-                    const std::u16string ks_node = upcase(read_reg_str(reg_value(*props, u"{1da5d803-d492-4edd-8c23-e0c0ffee7f0e},8")));
-                    constexpr char16_t kSpeakerNode[] = u"{DFF21CE1-F70F-11D0-B917-00A0C9223196}";
-                    if (pnp_if.find(u"PNTSPEAKER") != std::u16string::npos && ks_node != kSpeakerNode) {
-                        const std::vector<u8> val = str_bytes(kSpeakerNode);
-                        reg_set_value(*props, u"{1da5d803-d492-4edd-8c23-e0c0ffee7f0e},8", reg::REG_SZ, val.data(), val.size());
-                    }
-                }
                 SavedEndpoint r;
                 r.dev_id = dev_id;
                 r.ep_id = dev_id.substr(std::size(u"SWD\\MMDEVAPI\\") - 1);
