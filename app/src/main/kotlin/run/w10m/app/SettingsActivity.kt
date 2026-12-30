@@ -48,7 +48,7 @@ import kotlin.math.abs
 class SettingsActivity : Activity() {
     private enum class Page(val title: Int) {
         LIST(R.string.settings_title), SYSTEM(R.string.settings_system), FILES(R.string.settings_section_transfer),
-        NETWORK(R.string.settings_network), IMAGE(R.string.settings_section_image), UPDATE(R.string.settings_section_update), LOGS(R.string.settings_view_logs)
+        IMAGE(R.string.settings_section_image), UPDATE(R.string.settings_section_update), LOGS(R.string.settings_view_logs)
     }
 
     private enum class LogSource(val title: Int) { KERNEL(R.string.settings_logs_kernel), UNPACK(R.string.settings_logs_unpack), PREVIOUS(R.string.settings_logs_previous) }
@@ -73,15 +73,12 @@ class SettingsActivity : Activity() {
     private lateinit var power: Button
     private lateinit var pin: Button
     private lateinit var pinHint: TextView
+    private lateinit var networkStatus: TextView
+    private var network: DefaultNetwork? = null
     private lateinit var graphics: View
     private lateinit var refreshValue: TextView
     private lateinit var aotSummary: TextView
     private lateinit var aotButton: Button
-
-    private lateinit var networkStatus: TextView
-    private lateinit var location: LocationCheck
-    private var network: DefaultNetwork? = null
-    private var resumed = false
 
     // Files & Windows Apps
     private lateinit var portalToggle: Toggle
@@ -139,7 +136,7 @@ class SettingsActivity : Activity() {
 
         pages = mapOf(
             Page.LIST to listPage(), Page.SYSTEM to systemPage(), Page.FILES to filesPage(),
-            Page.NETWORK to networkPage(), Page.IMAGE to imagePage(), Page.UPDATE to updatePage(), Page.LOGS to logsPage(),
+            Page.IMAGE to imagePage(), Page.UPDATE to updatePage(), Page.LOGS to logsPage(),
         )
         val frame = FrameLayout(this).apply { pages.values.forEach { addView(it, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT)) } }
         val foot = foot()
@@ -153,7 +150,6 @@ class SettingsActivity : Activity() {
                 insets
             }
         })
-        window.decorView.viewTreeObserver.addOnWindowFocusChangeListener { updateLocation() }
         Look.bars(this)
         Look.dress(this, look.colors.light)
         // Windows' own buttons are there in its place.
@@ -183,19 +179,17 @@ class SettingsActivity : Activity() {
         updater.addListener(onUpdate)
         session.watch(onSession)
         showPortalState()
-        resumed = true
-        updateLocation()
+        val connectivity = getSystemService(ConnectivityManager::class.java)
         val callback = DefaultNetwork { showNetwork() }
         network = callback
-        getSystemService(ConnectivityManager::class.java).registerDefaultNetworkCallback(callback, main)
-        showNetwork()
+        // Without a network the callback says nothing.
+        if (connectivity.activeNetwork == null) showNetwork()
+        connectivity.registerDefaultNetworkCallback(callback, main)
         if (page == Page.LOGS) main.post(refreshLog)
         main.post(refreshPinning)
     }
 
     override fun onPause() {
-        resumed = false
-        updateLocation()
         network?.let { getSystemService(ConnectivityManager::class.java).unregisterNetworkCallback(it) }
         network = null
         session.unwatch(onSession)
@@ -206,11 +200,6 @@ class SettingsActivity : Activity() {
         main.removeCallbacks(refreshPinning)
         if (intent.getBooleanExtra(FROM_WINDOWS, false) && (session.state == Session.State.Off || session.state == Session.State.Closing)) session.stayOff = true
         super.onPause()
-    }
-
-    override fun onStop() {
-        location.leave()
-        super.onStop()
     }
 
     override fun onDestroy() {
@@ -228,7 +217,6 @@ class SettingsActivity : Activity() {
         if (to == page) return
         look.turn(pages.getValue(page), pages.getValue(to), deeper = to != Page.LIST)
         page = to
-        if (page == Page.NETWORK) updateLocation() else location.leave()
         opened()
     }
 
@@ -318,7 +306,6 @@ class SettingsActivity : Activity() {
                 addView(row, look.full(0))
             }
             entry(R.drawable.ic_system, Page.SYSTEM)
-            entry(R.drawable.ic_network, Page.NETWORK)
             entry(R.drawable.ic_files, Page.FILES)
             entry(R.drawable.ic_image, Page.IMAGE)
             entry(R.drawable.ic_update, Page.UPDATE)
@@ -377,6 +364,10 @@ class SettingsActivity : Activity() {
             pinHint = look.text(13f, look.soft)
             addView(pin, look.own(14))
             addView(pinHint, look.full(6))
+            heading(R.string.network_default)
+            networkStatus = look.text()
+            addView(networkStatus, look.full(12))
+            addView(look.button(R.string.network_manage) { openNetwork() }, look.own(12))
             graphics = look.column().apply {
                 heading(R.string.settings_graphics)
                 toggle(R.string.gpu, R.string.gpu_about, session.windows.gpu) { session.windows.gpu = it }
@@ -393,20 +384,6 @@ class SettingsActivity : Activity() {
             addView(aotSummary, look.full(4))
             addView(aotButton, look.own(10))
             toggle(R.string.verbose_log, R.string.verbose_log_about, session.windows.verboseLog) { session.windows.verboseLog = it }
-        }
-    }
-
-    private fun networkPage(): View {
-        location = LocationCheck(this, main, look)
-        networkStatus = look.text()
-        return page(Page.NETWORK) {
-            heading(R.string.network_default, first = true)
-            addView(networkStatus, look.full(12))
-            addView(look.button(R.string.network_manage) { openNetwork() }, look.own(12))
-            heading(R.string.location_title)
-            addView(look.text(13f, look.soft).apply { setText(R.string.location_check_about) }, look.full(12))
-            addView(location.button, look.own(12))
-            addView(location.status, look.full(10))
         }
     }
 
@@ -432,16 +409,11 @@ class SettingsActivity : Activity() {
             n.validated -> R.string.network_online
             else -> R.string.network_unknown
         }
-        tell(Page.NETWORK, details)
         networkStatus.text = if (n.current == null) details else "$details\n" + getString(status)
     }
 
     private fun openNetwork() {
-        val tasks = getSystemService(android.app.ActivityManager::class.java)
-        if (tasks.lockTaskModeState != android.app.ActivityManager.LOCK_TASK_MODE_NONE) {
-            Toast.makeText(this, R.string.network_pinned, Toast.LENGTH_LONG).show()
-            return
-        }
+        if (settingsBarred()) return
         for (action in listOf(Settings.Panel.ACTION_INTERNET_CONNECTIVITY, Settings.Panel.ACTION_WIFI, Settings.ACTION_WIFI_SETTINGS)) {
             try {
                 startActivity(Intent(action))
@@ -453,15 +425,6 @@ class SettingsActivity : Activity() {
             }
         }
         Toast.makeText(this, R.string.network_unavailable, Toast.LENGTH_LONG).show()
-    }
-
-    private fun updateLocation() {
-        location.foreground(resumed && page == Page.NETWORK && hasWindowFocus())
-    }
-
-    override fun onRequestPermissionsResult(code: Int, permissions: Array<String>, results: IntArray) {
-        super.onRequestPermissionsResult(code, permissions, results)
-        if (code == LocationCheck.PERMISSION) location.permissionResult()
     }
 
     private fun filesPage(): View {

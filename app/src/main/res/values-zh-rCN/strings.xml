@@ -110,7 +110,7 @@
     <string name="microphone_blocked_how">麦克风权限被拒绝过两次，Android 不会再询问。在 Windows 里录的视频和录音都没有声音。要录下声音，请在接下来的页面打开“权限”并允许使用麦克风，然后回来重试。</string>
     <string name="camera_blocked_open">打开设置</string>
     <string name="wifi_title">Wi-Fi 网络的名称</string>
-    <string name="wifi_why">Android 只把 Wi-Fi 名称交给有“精确位置”权限的应用。允许后，Windows 会显示当前网络和附近网络的名称。本应用不会把热点地址交给 Windows。单独的定位检查只在你点击检查按钮后运行。\n\n不允许也能正常上网，只是网络名称显示为“Wi-Fi”。</string>
+    <string name="wifi_why">Android 只把 Wi-Fi 名称交给有“精确位置”权限的应用。允许后，Windows 会显示当前网络和附近网络的名称。本应用不把这个权限用于别的用途，也不会把热点的地址交给 Windows。\n\n不允许也能正常上网，只是网络名称显示为“Wi-Fi”。</string>
     <string name="wifi_go_on">继续</string>
     <string name="wifi_no">暂不</string>
     <string name="wifi_blocked">没有位置权限</string>
@@ -125,7 +125,6 @@
     <!-- Settings & Menu -->
     <string name="menu">菜单</string>
     <string name="settings_version">WinDroid %1$s</string>
-    <string name="settings_network">网络和定位</string>
     <string name="network_default">Android 网络连接</string>
     <string name="network_manage">管理网络</string>
     <string name="network_wifi">Wi-Fi</string>
@@ -139,16 +138,7 @@
     <string name="network_sign_in">登录此网络后才能上网。</string>
     <string name="network_online">Android 已确认可以上网。</string>
     <string name="network_unknown">Android 尚未确认能否上网。</string>
-    <string name="network_pinned">请先解除屏幕固定，再打开 Android 设置。</string>
     <string name="network_unavailable">无法打开 Android 网络设置。</string>
-    <string name="location_title">定位检查</string>
-    <string name="location_check_about">检查一次 Android 能否获取近期位置。只需大致位置权限，仅显示定位精度。WinDroid 不保存坐标，也不会把坐标发送给 Windows。离开此页即取消检查。</string>
-    <string name="location_check">检查一次定位</string>
-    <string name="location_waiting">正在等待 Android 定位…</string>
-    <string name="location_disabled">Android 定位已关闭。</string>
-    <string name="location_denied">未获位置权限。</string>
-    <string name="location_no_fix">未获取到近期位置。</string>
-    <string name="location_result">定位可用，估算精度为 %1$d 米。</string>
     <string name="settings_title">设置</string>
     <string name="settings_line">%1$s：%2$s</string>
     <string name="settings_system">系统</string>

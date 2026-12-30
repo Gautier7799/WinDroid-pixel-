@@ -14,7 +14,8 @@ import java.util.TimeZone
  * each of them when it changes, and all of them after start().
  *
  * `B percent plugged charging`: the battery; percent is -1 on a device without one.
- * `N kind metered validated interface change`: the default network. kind is none, wifi, cell, eth or other; validated is 1
+ * `N kind metered validated interface change`: the default network. kind is none, wifi, cell, eth or other, and none too while
+ * Android lets this app into no network (data saver, a firewall, a VPN that must be on); validated is 1
  * if the internet is behind it, by Android's word or by [Internet]'s; interface is its name or -. The kernel reads the
  * addresses itself; change is another number whenever they may be others.
  * `Z zone`: the time zone, as Europe/Berlin. The same line again after the clock was set.

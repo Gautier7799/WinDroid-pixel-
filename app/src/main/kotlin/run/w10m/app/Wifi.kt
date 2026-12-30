@@ -47,26 +47,21 @@ class Wifi(private val context: Context) {
     /** The user is in Android's list. Not in the activity, for Android may make another one of that meanwhile. */
     private var away = false
     private var last = ""
-    private var visible = false
-    private var lastScan = -30_000L
     /** The user has said no: until the app starts anew they are not asked again. */
     private var refused = false
-    // A location check on the Android settings page is not consent to share Wi-Fi names.
-    private var shareNames = false
     /** The Wi-Fi network that Android is in. */
     private var network: Network? = null
     private var used: Net? = null
     private var networks: ConnectivityManager.NetworkCallback? = null
 
-    private inner class Networks : ConnectivityManager.NetworkCallback(if (allowed()) FLAG_INCLUDE_LOCATION_INFO else 0) {
+    private inner class Networks : ConnectivityManager.NetworkCallback(FLAG_INCLUDE_LOCATION_INFO) {
         override fun onCapabilitiesChanged(network: Network, capabilities: NetworkCapabilities) {
             if (networks !== this) return
             val info = capabilities.transportInfo as? WifiInfo ?: return
-            // Some callbacks omit the name of a network that is still the same.
+            // While nobody sees the app, Android leaves out the name again, of a network that is still the same.
             val before = used?.name.takeIf { network == this@Wifi.network }
             this@Wifi.network = network
-            val ssid = if (allowed()) name(info) ?: before else null
-            used = Net(ssid ?: NAMELESS, security(info), if (info.rssi > -127) info.rssi else -60, info.frequency)
+            used = Net(name(info) ?: before ?: NAMELESS, security(info), if (info.rssi > -127) info.rssi else -60, info.frequency)
             say()
         }
 
@@ -114,11 +109,7 @@ class Wifi(private val context: Context) {
 
     /** Whether the screen of Windows is to be seen. Only then does Android tell names. */
     fun seen(yes: Boolean) {
-        if (visible == yes) return
-        visible = yes
-        if (tell == null) return
-        listen()
-        say()
+        if (yes && tell != null && used?.name == NAMELESS && allowed()) listen()
     }
 
     /** On a thread of the link: `W look`, somebody looks at the list of networks in Windows; `W panel`, see onPanel. */
@@ -151,22 +142,17 @@ class Wifi(private val context: Context) {
     fun answered(yes: Boolean) {
         asking = false
         refused = !yes
-        shareNames = yes
-        if (tell == null) return
+        if (!yes || tell == null) return
         listen()
-        if (yes) look() else say()
+        look()
     }
 
     private fun look() {
-        if (tell == null || !visible) return
+        if (tell == null) return
         if (allowed()) {
             // Android allows four in two minutes. The list that it has is there in any case.
-            val now = android.os.SystemClock.elapsedRealtime()
-            if (now - lastScan >= 30_000) {
-                lastScan = now
-                @Suppress("DEPRECATION")
-                runCatching { wifi.startScan() }
-            }
+            @Suppress("DEPRECATION")
+            runCatching { wifi.startScan() }
             say()
         } else if (!refused && !asking) {
             asking = true
@@ -174,8 +160,7 @@ class Wifi(private val context: Context) {
         }
     }
 
-    private fun allowed() = visible && shareNames &&
-        context.checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
+    private fun allowed() = context.checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
 
     /** Hears of Android's Wi-Fi network from now on, first of the present one. */
     private fun listen() {
@@ -186,8 +171,6 @@ class Wifi(private val context: Context) {
 
     private fun say() {
         val tell = tell ?: return
-        // A permission change can arrive independently of a new network callback.
-        if (!allowed() && used?.name != NAMELESS) used = used?.copy(name = NAMELESS)
         val now = used
         val all = LinkedHashMap<String, Net>()
         if (now != null) all[now.name] = now

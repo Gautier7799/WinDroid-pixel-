@@ -111,7 +111,7 @@
     <string name="microphone_blocked_how">Android no longer asks for the microphone, because it was refused twice. Videos and recordings made in Windows are silent. To record sound, allow the microphone on the next page under Permissions, then come back and try again.</string>
     <string name="camera_blocked_open">Open settings</string>
     <string name="wifi_title">Names of Wi-Fi networks</string>
-    <string name="wifi_why">Android gives them only to apps that may know the precise location. With it Windows shows your network’s name and those around. Network addresses are not shared. The separate location check only runs when you tap its button.\n\nWithout it Windows is connected all the same; the network is just called “Wi-Fi”.</string>
+    <string name="wifi_why">Android gives them only to apps that may know the precise location. With it Windows shows your network’s name and those around. This app uses the permission for nothing else and does not pass on the networks’ addresses.\n\nWithout it Windows is connected all the same; the network is just called “Wi-Fi”.</string>
     <string name="wifi_go_on">Go on</string>
     <string name="wifi_no">Not now</string>
     <string name="wifi_blocked">No permission for the names</string>
@@ -126,7 +126,6 @@
     <!-- Settings & Menu -->
     <string name="menu">Menu</string>
     <string name="settings_version">WinDroid %1$s</string>
-    <string name="settings_network">Network &amp; location</string>
     <string name="network_default">Android connection</string>
     <string name="network_manage">Manage networks</string>
     <string name="network_wifi">Wi-Fi</string>
@@ -140,16 +139,7 @@
     <string name="network_sign_in">Sign in to this network to get online.</string>
     <string name="network_online">Android confirmed internet access.</string>
     <string name="network_unknown">Android has not confirmed internet access.</string>
-    <string name="network_pinned">Leave screen pinning before opening Android settings.</string>
     <string name="network_unavailable">Cannot open Android network settings.</string>
-    <string name="location_title">Location check</string>
-    <string name="location_check_about">Check once whether Android can get a recent location. Approximate access is enough. Only accuracy is shown. WinDroid does not save coordinates or send them to Windows. Leaving this page cancels the check.</string>
-    <string name="location_check">Check location once</string>
-    <string name="location_waiting">Waiting for Android…</string>
-    <string name="location_disabled">Location is off in Android.</string>
-    <string name="location_denied">Location permission was not granted.</string>
-    <string name="location_no_fix">No recent location available.</string>
-    <string name="location_result">Location available. Estimated accuracy within %1$d m.</string>
     <string name="settings_title">Settings</string>
     <string name="settings_line">%1$s: %2$s</string>
     <string name="settings_system">System</string>

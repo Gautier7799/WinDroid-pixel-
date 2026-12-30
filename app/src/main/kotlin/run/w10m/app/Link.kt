@@ -199,8 +199,6 @@ class Link(private val name: String, private var width: Int, private var height:
                 val (x, y, w, h) = line.split(" ").drop(1).map { it.toInt() }
                 listener.onFrame(f, Rect(x, y, x + w, y + h).apply { if (!intersect(0, 0, f.width, f.height)) setEmpty() })
             }
-            // tell_display wraps the WLAN scan request in the display message prefix.
-            line == "s W look" -> listener.onWifi("W look")
             line.startsWith("x ") -> listener.onEnded(line != "x 0")
             line.startsWith("s W ") -> listener.onWifi(line.substring(2))
             line.startsWith("t ") -> line.split(" ").let { listener.onColors(it[1] == "1", it[2].toInt() or (0xFF shl 24)) }

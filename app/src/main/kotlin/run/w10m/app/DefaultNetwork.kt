@@ -21,8 +21,9 @@ internal class DefaultNetwork(private val changed: (linksChanged: Boolean) -> Un
     val vpn get() = caps?.hasTransport(NetworkCapabilities.TRANSPORT_VPN) == true
     val portal get() = caps?.hasCapability(NetworkCapabilities.NET_CAPABILITY_CAPTIVE_PORTAL) == true
     val metered get() = caps?.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED) == false
-    val validated get() = !blocked && !portal && caps?.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED) == true
-    val checkInternet get() = !blocked && !vpn && !portal && !validated &&
+    val validated get() = !blocked && caps?.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED) == true
+    /** Whether Android is in doubt about the internet, see [Internet]. Of a page to sign in it is sure. */
+    val checkInternet get() = !blocked && !portal && !validated &&
         caps?.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) == true
     val kind: String get() {
         val c = caps ?: return "none"
