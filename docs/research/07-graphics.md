@@ -89,9 +89,24 @@ Fences: for type 3 the value is written directly in the structure; only type 5 (
 
 ## 4. The display clock
 
-Refreshes are calculated from the performance counter, 60 per second, the n-th one at `n * 10^7 / 60`. dwmcore says with
-`SetSyncRefreshCountWaitTarget` which refresh it waits for, and the clock thread wakes up only at that moment, so there are no
-timed wake-ups when idle. A flip counts as "displayed" only from the next refresh on, and the statistics are answered accordingly.
+Refreshes are calculated from the performance counter, 60 per second unless `POCKETNT_REFRESH_RATE` names another number from 30 to
+240 (anything else changes nothing), the n-th one at `n * 10^7 / rate`. The app passes the rate of its setting "Display refresh
+rate"; "Auto" is the fastest mode of the phone's screen at its present size. dwmcore says with `SetSyncRefreshCountWaitTarget` which
+refresh it waits for, and the clock thread wakes up only at that moment, so there are no timed wake-ups when idle. A flip counts as
+"displayed" only from the next refresh on, and the statistics are answered accordingly.
+
+This is a clock of our own. It has the rate of the phone's screen, but not its phase, and it goes on at its rate if Android changes
+the screen's (battery saver).
+
+Whoever asks for the rate gets this one: `NtGdiGetDeviceCaps` (`VREFRESH`), `NtUserEnumDisplaySettings`, `NtUserQueryDisplayConfig`,
+`NtUserDisplayConfigGetDeviceInfo` and `NtGdiDdDDIGetDisplayModeList`. dwmcore passes it on: `IDCompositionDevice::GetFrameStatistics`
+of another process says 60 and 120 [observed]. `NtGdiDdDDIGetScanLine` reads the same clock; the vertical blank is the first part of
+a refresh, so that a program woken by the blank finds the line there. The test is `refresh`.
+
+A flip copies whole rows in one piece where it can: for the whole screen 0.4 to 0.7 ms in dwm.exe, row by row 0.75 to 1.0 ms
+[observed, m4client with "full", virtual machine, 1440x2560].
+
+What a faster clock costs: section 13.11.
 
 ## 5. The driver code (win32kbase.sys)
 
@@ -140,7 +155,7 @@ timed wake-ups when idle. A flip counts as "displayed" only from the next refres
 | Input sinks looking up a window | The driver's own handle table is empty (section 12.3), so input sinks of kind 3 have no window. Touch is dispatched by `win32k/`; no effect seen so far |
 | dxgk Escape type 1034 (40 bytes) | Called by dwm, unknown, refused |
 | dxgk Escape type 1032 (head-mounted displays) | Implemented: 0 of them |
-| `NtGdiDdDDIGetDisplayModeList` | Implemented: the panel's only mode (screen size, A8R8G8B8, 60 Hz, progressive); the structure follows the public documentation and was not checked against dxgkrnl of 15254 |
+| `NtGdiDdDDIGetDisplayModeList` | Implemented: the panel's only mode (screen size, A8R8G8B8, the refresh rate of section 4, progressive); the structure follows the public documentation and was not checked against dxgkrnl of 15254 |
 | `NtGdiDdDDIQueryProcessOfferInfo`, `TrimProcessCommitment` | Implemented, answer 0 bytes (`OfferAllocations` is not implemented, so no memory has been offered). The structures were read from the disassembly of the caller, PsmServiceExtHost.dll |
 | `NtGdiDdDDIGetYieldPercentage` | Implemented: a valid device gets the answer 0% (the structure layout `{hDevice, percentage@4}` is from memory, not checked, and no call was tested either) |
 | `NtMapCMFModule` | Not implemented, no effect at present |
@@ -525,6 +540,21 @@ One value every 2 seconds; for processor time, one core is 100%.
 
 [inferred] The bottleneck is Start's own drawing: it redraws the whole screen in every frame (3.69 megapixels per frame), while
 Settings only moves what is already there. Start is where a Vulkan driver gains most.
+
+**With a faster display clock** (section 4) [observed 2026-12-29, the same kind of virtual machine, WARP; frames per second, and
+processor time of all of Windows, for m4client of dwm.exe alone; a finger scrolls up and down for 8 seconds, two or three times]:
+
+| Picture | 60 Hz | 120 Hz | 240 Hz |
+|---|---|---|---|
+| Settings | 60, 56 to 57% | 117 to 118, 111 to 118% | 179 to 185, 175% |
+| Settings, in the app | 59 to 60, 57 to 65%, the app itself 9 to 10% | 118 to 119, 87 to 95%, the app itself 14 to 15% | not measured |
+| App list of Start | 54, 433 to 465% | 60 to 66, 452 to 461% | not measured |
+| m4client, a small square | 60, 5 to 6% | 119 to 120, 6 to 17% | 230 to 240, 12 to 23% |
+| m4client, the whole screen | 60, 92 to 123% | 118 to 120, 196 to 223% | not measured |
+
+So 120 Hz costs one and a half times to twice the processor time where the pictures are ready in time, and gives next to nothing
+where Start draws with WARP.
+The virtual machine's own screen has 60 Hz: how it looks, and what it does to a phone's battery, has not been seen.
 
 ### 13.12 A study for a Vulkan driver: why Start redraws every frame, and how much faster it can get
 
@@ -939,3 +969,49 @@ build beside them.
 
 **Not tested:** any phone. That is the memory which the GPU exports (`VK_KHR_external_memory_fd`, here only the search for memory types and
 the dedicated allocation are new), a GPU whose queues for drawing are not the first family, and one with VK_KHR_maintenance5.
+
+### 13.20 What apps ask of the driver that Start does not (0.7.10, 2026-12-29)
+
+"Draw apps and DWM with the GPU" (0.7.9) gave the driver to every program. A user's phone (Galaxy S26) then showed no camera (09-camera.md
+section 13) and black pages in Word. All of the following was found with a Pixel 10 (PowerVR, memory shared with the GPU) and with the
+virtual machine (Apple M4, memory copied); none of it happens with WARP.
+
+**All of Windows was black for one to two seconds, the navigation keys too.** [measured on the Pixel: whole black pictures at every
+press of Camera's shutter; none any more in 26 pictures of Camera and 60 of Word] dwm has a swap chain of its own with two buffers.
+It does not draw each time: it also presents the *last* buffer once more, or copies from it what has not changed. The driver never
+exchanged the images of the two, so the one that dwm took for the last frame had never been drawn to. Now `rotate()` exchanges the surfaces, and
+`Surface::newer` says that the frame is in the memory of the kernel and not in the image; it is fetched only when it is read. dwm names the
+buffer that it has just presented *last* in the list; `Device::shown` keeps which image that was.
+
+**Pictures that flicker between old and new, or stay black** in apps' own swap chains: the same with the buffers that dwm reads. There the
+order after a present is that of the kernel's memory. The test is `chain` (`tests/gfx/test.sh`).
+
+**Text and icons missing where the GPU's memory is a copy** (virtual machine; phones that lack an extension): a staging texture or a buffer that
+a shader reads was not brought to the GPU before it was used. Word's text was missing for that. `touch()` in `bind_stage` does it now for typed,
+structured and raw buffers, and for indirect draws and stream output.
+
+**Text cut off in the middle of the picture** [measured on the Pixel: Excel had no letters over its columns, and row numbers only down to half
+of the "14"]. Direct2D keeps the shapes of letters in one typed buffer. Direct3D 11 allows 2^27 elements in one; Vulkan's
+`maxTexelBufferElements` is 65536 on the Pixel's GPU and 67108864 in the virtual machine, which therefore never showed it. Everything beyond read as nought. Now, when a
+view has more elements than that, the shader is translated once more with the buffer as plain words (`Key::large`, `from_words` in `dxbc.cpp`), which
+have no such limit; the program notices nothing. `POCKETNT_GPU_TEXELS=65536` gives any GPU this limit for a test, and `gpu` runs one of its rounds so.
+
+- Not covered: the first 16 slots of a stage only; not formats with parts of unequal size (R10G10B10A2, R11G11B10); and not typed buffers
+  that a shader *writes*. All of these end at the limit as before. No app is known that needs them.
+
+**Direct3D 11.1.** The driver had the interface of 11.0. The runtime refuses a device with `D3D11_CREATE_DEVICE_VIDEO_SUPPORT` with
+0x887A0004 then, whatever else the driver can do. It has 11.1 now: parts of constant buffers, `ClearView`, copies within one texture,
+forced sample counts, `msad4`, and NV12 (a camera's pictures) as two images. It has no functions for video decoding.
+
+**After an app update Windows stayed black** although it ran: the page of the old installation reported that nobody looks at the screen
+*after* the new page had appeared. Only the page that is there now may say so (`Session.page`).
+[measured: three installations over the running app]
+In the virtual machine an update can also leave the old Windows running beside the new one, which then stays at the logo and may
+damage the registry's journal. The app ends such processes before each start, but knew them only by their folder, and an update changes that; now
+it knows them by name, too (`Windows.endStrays`). Seen only with the `wrap` property that these tests set, never on the Pixel. [measured]
+
+**The virtual machine ended once** while Word was open, with a GPU timeout on the Mac's side (`kIOGPUCommandBufferCallbackErrorTimeout`). It did not in the
+five rounds after that. The cause is not known; section 13.19 has the same of older builds.
+
+**Still so:** deleting some 40 photos at once in File Explorer made Windows stand still for about a minute on the Pixel, with three
+processes busy and the clock going on. Not compared with WARP or an older version.

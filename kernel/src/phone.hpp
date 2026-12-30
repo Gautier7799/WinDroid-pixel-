@@ -5,6 +5,7 @@
 //                                               that addresses may have changed, too
 //   W <on 0|1> {<used 0|1> <security> <dBm> <MHz> <name>}...    Wi-Fi: the networks around, and which of them Android uses.
 //                                               Security: 0 none, 1 a password, 2 accounts; the name in hexadecimal digits
+//   W back                                      Android's panel of networks (W panel, host.cpp) is closed, or was not opened
 //   Z <place>                                   the time zone, as Europe/Berlin; again when the clock was set
 #pragma once
 #include <string>
@@ -18,6 +19,7 @@ struct Phone {
     win32k::ShmEvent changed;       // one of those below
     std::atomic<u32> network{0}, zone{0};  // how often there was news
     std::atomic<u32> neighbours{0};  // how often a process saw the gateway's hardware address for the first time (nt/nsi.cpp)
+    std::atomic<u32> v6_silent{0};   // `network` + 1 if IPv6 gives no answer in that one (nt/addrsort.cpp)
     std::atomic<u32> zone_told{0};  // the news of the zone that a process has told Windows' programs
     char network_line[128] = {}, place[64] = {};
 };

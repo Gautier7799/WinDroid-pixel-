@@ -28,6 +28,7 @@ enum Code : u32 {
     STORE_UAV_TYPED, LD_RAW, STORE_RAW, LD_STRUCTURED, STORE_STRUCTURED, ATOMIC_AND, ATOMIC_OR, ATOMIC_XOR, ATOMIC_CMP_STORE, ATOMIC_IADD,
     ATOMIC_IMAX, ATOMIC_IMIN, ATOMIC_UMAX, ATOMIC_UMIN, IMM_ALLOC, IMM_CONSUME, IMM_IADD, IMM_AND, IMM_OR, IMM_XOR, IMM_EXCH, IMM_CMP_EXCH,
     IMM_IMAX, IMM_IMIN, IMM_UMAX, IMM_UMIN, SYNC, EVAL_SNAPPED = 203, EVAL_SAMPLE_INDEX, EVAL_CENTROID, DCL_GS_INSTANCES,
+    MSAD = 213,
 };
 static_assert(SYNC == 190 && LD_RAW == 165 && DCL_RESOURCE == 88 && LOD == 108 && DCL_THREAD_GROUP == 155);
 
@@ -71,6 +72,50 @@ struct Failure {
     std::string why;
 };
 
+// What an element of a typed buffer is made of. Part: a number that stands for a part of one.
+struct Texel {
+    u8 count = 0, bits = 0;
+    enum Kind : u8 { Float, Part, Unsigned, Signed } kind = Float;
+};
+Texel texel(u32 format) {
+    switch (format) {
+    case 2: return {4, 32, Texel::Float};
+    case 3: return {4, 32, Texel::Unsigned};
+    case 4: return {4, 32, Texel::Signed};
+    case 6: return {3, 32, Texel::Float};
+    case 7: return {3, 32, Texel::Unsigned};
+    case 8: return {3, 32, Texel::Signed};
+    case 10: return {4, 16, Texel::Float};
+    case 11: return {4, 16, Texel::Part};
+    case 12: return {4, 16, Texel::Unsigned};
+    case 14: return {4, 16, Texel::Signed};
+    case 16: return {2, 32, Texel::Float};
+    case 17: return {2, 32, Texel::Unsigned};
+    case 18: return {2, 32, Texel::Signed};
+    case 28: return {4, 8, Texel::Part};
+    case 30: return {4, 8, Texel::Unsigned};
+    case 32: return {4, 8, Texel::Signed};
+    case 34: return {2, 16, Texel::Float};
+    case 35: return {2, 16, Texel::Part};
+    case 36: return {2, 16, Texel::Unsigned};
+    case 38: return {2, 16, Texel::Signed};
+    case 41: return {1, 32, Texel::Float};
+    case 42: return {1, 32, Texel::Unsigned};
+    case 43: return {1, 32, Texel::Signed};
+    case 49: return {2, 8, Texel::Part};
+    case 50: return {2, 8, Texel::Unsigned};
+    case 52: return {2, 8, Texel::Signed};
+    case 54: return {1, 16, Texel::Float};
+    case 56: return {1, 16, Texel::Part};
+    case 57: return {1, 16, Texel::Unsigned};
+    case 59: return {1, 16, Texel::Signed};
+    case 61: return {1, 8, Texel::Part};
+    case 62: return {1, 8, Texel::Unsigned};
+    case 64: return {1, 8, Texel::Signed};
+    }
+    return {};
+}
+
 class Translator {
 public:
     Translator(const u32* code, u32 words, const Key& key, u32 set, Info& info) : code_(code), end_(words), key_(key), set_(set), info_(info) {}
@@ -104,7 +149,7 @@ private:
         Kind kind = Kind::Texture;
         Dim dim = Unknown;
         T t = F;
-        u32 image = 0, var = 0, stride = 0;
+        u32 image = 0, var = 0, stride = 0, large = 0;  // large: the format of a typed buffer that is read as words
         u32 counter = 0;
     };
     std::map<u32, u32> cbs_, samplers_;
@@ -984,6 +1029,14 @@ private:
             Resource r;
             r.dim = d;
             r.t = return_type(code_[at_]);
+            if (d == Buffer && i < 16 && key_.large[i]) {
+                r.kind = Kind::RawBuffer;
+                r.large = key_.large[i];
+                r.var = m_.global(StorageBuffer, words_block(true));
+                slot(r.kind, d, i, kResources, r.var);
+                srvs_[i] = r;
+                break;
+            }
             r.kind = d == Buffer ? Kind::TypedBuffer : Kind::Texture;
             r.image = image_type(d, r.t, false, 0);
             r.var = m_.global(UniformConstant, r.image);
@@ -1474,6 +1527,12 @@ private:
         case LD: case LD_MS: {
             Operand to = operand(), at = operand(), res = operand();
             Resource& r = resource(res);
+            if (r.large) {
+                u32 element = scalar(at, U);
+                if (offsets) element = m_.op(OpIAdd, m_.uint(), {element, m_.cu(u32(off[0]))});
+                store4(to, res, from_words(res, r, element), r.t);
+                return true;
+            }
             std::vector<u32> a{image(r)};
             u32 xy = src(at, low(coords(r.dim)), I);
             if (offsets) {  // added here: a constant offset is not allowed with every image
@@ -1540,7 +1599,8 @@ private:
                 v = m_.op(OpBitcast, m_.uint(), {m_.op(OpImageQuerySize, m_.sint(), {image(r)})});
             } else {
                 v = m_.op(OpArrayLength, m_.uint(), {r.var, 0});
-                v = r.stride ? m_.op(OpUDiv, m_.uint(), {v, m_.cu(r.stride / 4)}) : m_.op(OpIMul, m_.uint(), {v, m_.cu(4)});
+                if (r.large) v = elements(r, v);
+                else v = r.stride ? m_.op(OpUDiv, m_.uint(), {v, m_.cu(r.stride / 4)}) : m_.op(OpIMul, m_.uint(), {v, m_.cu(4)});
             }
             int n = count(to.mask);
             store(to, n == 1 ? v : m_.op(OpCompositeConstruct, m_.uint(n), std::vector<u32>(n, v)), U);
@@ -1605,6 +1665,48 @@ private:
         return m_.op(OpAccessChain, m_.pointer(StorageBuffer, m_.uint()), {r.var, m_.cu(0), at});
     }
     u32 plus(u32 a, u32 k) { return k ? m_.op(OpIAdd, m_.uint(), {a, m_.cu(k)}) : a; }
+
+    // How many elements of a large typed buffer so many words are.
+    u32 elements(const Resource& r, u32 words) {
+        const Texel f = texel(r.large);
+        return m_.op(OpUDiv, m_.uint(), {m_.op(OpIMul, m_.uint(), {words, m_.cu(4)}), m_.cu(f.count * f.bits / 8u)});
+    }
+    // An element of a typed buffer that is too large for a texel buffer: what the GPU's texture unit would have made of it.
+    // Outside of the buffer there is only nought; programs count on that for the edges of what they keep there.
+    u32 from_words(const Operand& res, const Resource& r, u32 element) {
+        const Texel f = texel(r.large);
+        const u32 size = f.count * f.bits / 8u, inside = m_.op(OpULessThan, m_.bool_(), {element, elements(r, m_.op(OpArrayLength, m_.uint(), {r.var, 0}))});
+        const u32 first = m_.op(OpSelect, m_.uint(), {inside, m_.op(OpIMul, m_.uint(), {element, m_.cu(size)}), m_.cu(0)});
+        std::vector<u32> p;
+        u32 word = 0, last = ~0u;
+        for (u32 i = 0; i < 4; ++i) {
+            if (i >= f.count) {
+                p.push_back(i < 3 ? (r.t == F ? m_.cf(0) : r.t == I ? m_.ci(0) : m_.cu(0)) : (r.t == F ? m_.cf(1) : r.t == I ? m_.ci(1) : m_.cu(1)));
+                continue;
+            }
+            const u32 byte = i * f.bits / 8u;
+            if (size < 4 || byte / 4 != last) {  // elements of a byte or two begin anywhere in a word
+                const u32 at = m_.op(OpShiftRightLogical, m_.uint(), {plus(first, byte), m_.cu(2)});
+                word = m_.op(OpLoad, m_.uint(), {word_pointer(res, r, at)});
+                last = byte / 4;
+            }
+            u32 v = word;
+            if (f.bits < 32) {  // up to the top of the word, and down again with the sign or without
+                const u32 bit = m_.op(OpShiftLeftLogical, m_.uint(), {m_.op(OpBitwiseAnd, m_.uint(), {plus(first, byte), m_.cu(3)}), m_.cu(3)});
+                const u32 above = m_.op(OpISub, m_.uint(), {m_.cu(32u - f.bits), bit});
+                v = m_.op(OpShiftLeftLogical, m_.uint(), {v, above});
+                if (f.kind == Texel::Signed) v = m_.op(OpBitcast, m_.uint(), {m_.op(OpShiftRightArithmetic, m_.sint(), {m_.op(OpBitcast, m_.sint(), {v}), m_.cu(32u - f.bits)})});
+                else v = m_.op(OpShiftRightLogical, m_.uint(), {v, m_.cu(32u - f.bits)});
+            }
+            v = m_.op(OpSelect, m_.uint(), {inside, v, m_.cu(0)});
+            if (f.kind == Texel::Part) v = m_.op(OpFDiv, m_.f32(), {m_.op(OpConvertUToF, m_.f32(), {v}), m_.cf(f.bits == 8 ? 255.f : 65535.f)});
+            else if (f.kind == Texel::Float && f.bits == 16) v = part(m_.glsl(UnpackHalf2x16, m_.f32(2), {v}), 0, F);
+            else if (r.t == F) v = m_.op(OpBitcast, m_.f32(), {v});
+            else if (r.t == I) v = m_.op(OpBitcast, m_.sint(), {v});
+            p.push_back(v);
+        }
+        return vec(p, r.t);
+    }
 
     bool memory(u32 op, u32 token) {
         (void)token;
@@ -1929,6 +2031,23 @@ private:
             store(to, vec(p, U), U);
             return;
         }
+        case MSAD: {  // the differences of four bytes, added up; a byte of the reference that is 0 does not count
+            Operand to = operand(), reference = operand(), a = operand(), more = operand();
+            std::vector<u32> p;
+            for (u32 i = 0; i < 4; ++i) {
+                if (!(to.mask >> i & 1)) continue;
+                u32 x = src(reference, 1u << i, U), y = src(a, 1u << i, U), all = src(more, 1u << i, U);
+                for (u32 bit = 0; bit < 32; bit += 8) {
+                    u32 r = m_.op(OpBitFieldUExtract, m_.uint(), {x, m_.cu(bit), m_.cu(8)}), s = m_.op(OpBitFieldUExtract, m_.uint(), {y, m_.cu(bit), m_.cu(8)});
+                    u32 far = m_.op(OpISub, m_.uint(), {m_.glsl(spv::UMax, m_.uint(), {r, s}), m_.glsl(spv::UMin, m_.uint(), {r, s})});
+                    u32 counts = m_.op(OpINotEqual, m_.bool_(), {r, m_.cu(0)});
+                    all = m_.op(OpIAdd, m_.uint(), {all, m_.op(OpSelect, m_.uint(), {counts, far, m_.cu(0)})});
+                }
+                p.push_back(all);
+            }
+            store(to, vec(p, U), U);
+            return;
+        }
         case F32TOF16:
         case F16TOF32: {
             Operand to = operand(), a = operand();
@@ -1969,6 +2088,8 @@ public:
 };
 
 }  // namespace
+
+bool reads_words(u32 format) { return texel(format).count; }
 
 bool translate(const u32* code, u32 words, const Key& key, u32 set, std::vector<u32>& out, Info& info, std::string& error) {
     if (words < 2) {

@@ -2,21 +2,6 @@
 
 Reports from real phones help most: which phone, which Android, how far Windows came, and the log.
 
-## What must not come in
-
-- **Large system images, cabinets, registry hives, symbols, or secrets**: `.w10p` packs, `.cab` packages, registry hives, PDBs,
-  disassembly, and signing keys/secrets must not be committed (`scripts/check_tree.py` checks this; GitHub Actions runs it).
-  Small Windows drivers, built-in apps, and patch DLLs used for incremental APK updates live under `app/overlay/` (kept small
-  so users do not need to re-download the full `windows.w10p` image).
-- **Ways around licences and copy protection**: keys, patched checks, made-up licences or device identities, private licence code
-  of Microsoft's. Pull requests and questions about it are closed.
-- **Changed files of Windows.** They stay as they are on the drive. Where the kernel has to change something in memory, it is listed
-  in [docs/DESIGN.md](docs/DESIGN.md), section 3.3.
-- Code from leaked sources, or written while looking at them.
-
-How Windows behaves was found out from public documentation, public symbols, and by watching and reading the programs of the image
-as far as interoperability needs it. When you add something, say in the comment or in the notes how you know it. The notes mark
-this as measured, read from code, or inferred.
 
 ## Code
 

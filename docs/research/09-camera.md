@@ -165,10 +165,10 @@ and the app got 800706BA. Now it returns INVALID_PARAMETER (`src/nt/pnp.cpp`), a
 | Item | Explanation |
 |---|---|
 | Real phone | The results in sections 1 to 8 all come from the virtual machine |
-| Default settings of MediaCapture | The default is sound and pictures; without a microphone device it fails, and `StreamingCaptureMode.Video` has to be written explicitly. To be looked at again when the sound part has a microphone |
+| Default settings of MediaCapture | The default is sound and pictures. There is a microphone since 0.7.10 (section 14); "Camera+" still asks for pictures only |
 | Which way the phone is held | Windows gets no orientation sensor, see the end of section 11 |
 | CameraCaptureUI | Not tried. (MFCaptureEngine works: Windows' own Camera takes its photos with it) |
-| Video recording, full-size photos, a fixed 30 pictures | Later |
+| Full-size photos, a fixed 30 pictures | Later. Video recording: section 14 |
 | One irregularity of the test package | After a direct use of Media Foundation had failed, the test package went to the background and was ended by the system 5 seconds later (it did not complete its suspension in time). When left after a preview, it was suspended normally. [inferred] The test package itself did not clean up; this was not cleared up |
 
 ## Measured in the merged Android app (2026-12-27, virtual machine)
@@ -247,8 +247,7 @@ its pointer to the user's number and date formats, and the pointer was 0.
 What works now in Windows' Camera, in the virtual machine: preview, photos with both cameras, switching between them, opening it again.
 
 What does not:
-- **Video**: "we weren't able to save the video", 0xA00F425D(0x80004005). The likely reason is that there is no microphone (section 9).
-  [inferred]
+- **Video**: "we weren't able to save the video", 0xA00F425D(0x80004005), as there was no microphone. Repaired in 0.7.10, section 14.
 - **A photo taken with the phone upright is stored lying on its side** (1280x720, EXIF orientation 1), and the signs on the buttons
   lie on their side, too: Camera asks an orientation sensor how the phone is held, there is none, and it takes the phone for one
   that is held sideways. [the reason inferred] "Camera+" turns its photos itself.
@@ -294,3 +293,56 @@ that Windows loads only at that moment, and the library was not there.
 
 So that the next log says more: the lines about an exception name the library and the callers now, and the last four are written once more
 behind the list of calls, where the log page shows them.
+
+## 13. 887a0004 in both camera apps when the GPU draws apps (repaired in 0.7.10)
+
+With 0.7.9 and "Draw apps and DWM with the GPU" on, a Galaxy S26 showed "Can't start your camera", `0xA00F4246(0x887A0004)`, in Windows' Camera, and
+"The camera does not work: 887a0004 (1)" in Camera+. The setting is the condition: with WARP both work.
+
+- 0x887A0004 is DXGI_ERROR_UNSUPPORTED. Media Foundation makes its Direct3D device with `D3D11_CREATE_DEVICE_VIDEO_SUPPORT`, and the
+  runtime accepts that only from a driver with the interface of 11.1. Ours had 11.0. [measured, in the virtual machine with the same setting]
+- With 11.1 the camera opened, but the preview was black: its pictures are NV12 textures, which the driver did not know. They are two
+  images on the GPU now, one of luma and one of colour (07-graphics.md section 13.20).
+- **Windows' Camera** [measured, with the final build]: preview, photos and change of camera, in the virtual machine with the GPU for all, for Start only
+  and off, and on a Pixel 10 with the GPU for all and for Start only.
+- **Camera+** [measured]: the same three settings in the virtual machine. On the Pixel only as far as Windows' question "Let Camera+ access your
+  camera?", which is for the owner of the phone to answer; so its preview there was not tested.
+- **Not tested:** the Galaxy S26 itself.
+- Video failed with `0xA00F425D(0x80004005)` until there was a microphone (section 14). Camera keeps the mode it was left in: after a try at a video it
+  opens in video mode the next time, with the button grey, until one goes back to photos with the small button beside it.
+
+## 14. Video in Windows' own Camera: 0xA00F425D (repaired in 0.7.10)
+
+"Sorry, we weren't able to save the video", `0xA00F425D(0x80004005)`. Camera records sound and pictures, and Windows had no device to record from.
+Now there is one, for all programs (02-kernel.md, section 26, "Recording"), and the video is written: H.264 and AAC in an MP4 file.
+[measured, in the virtual machine and on a Pixel 10]
+
+Two more faults came to light with it:
+
+- **Sound was lost in pieces of about 10 ms** on the phone: 1.8 s of 40 s, and more with the detailed log. If a program wants no delay, Media Foundation
+  records with a buffer of 10 ms, and what does not fit in is gone. [read in mfcore.dll; that Camera uses this mode is inferred] The kernel
+  sets Windows' own value for it, `PullModeBufferDuration` below `Windows Media Foundation\Platform\SAC`, to 1 s, for 64-bit and 32-bit programs.
+  After that 0.15 s of 35.6 s and 0.16 s of 83 s were missing, while the phone was hot and all its cores were busy. [measured]
+- **The picture stopped when the video size was changed in Camera's settings**, and a video taken then could not be opened. Camera starts our media
+  source again while it runs, and still waits for the pictures that it asked for before. `pntcamera.dll` threw these requests away, so none
+  came, none were asked for, and after 2 s the camera rested. They stay now. The test `camera32` has a line for it: of 8 pictures
+  asked for before the change 1 came with the old library, and all 8 with the new one. [measured]
+
+**How many pictures a second.** Windows encodes videos in software, and Camera is an ARM32 program, so the encoder is translated. In the virtual
+machine 96 % of the processor time of a recording is translated code, spread over more than ten threads. [measured; that most of it is the encoder is
+inferred] The largest size of 16:9 is Camera's default. Measured, pictures a second in the finished video:
+
+| | 1920x1080 | 1280x720 |
+|---|---|---|
+| Virtual machine | 13 | 19 |
+| Pixel 10, warm (Android's thermal status 1 to 2) | 5 to 6 | 10 |
+| Pixel 10, hot (status 3) | not measured | 5 to 7 |
+
+- Naming 15 pictures a second for 1920x1080 does not change what Camera takes by default. [measured, and taken back] Without the large sizes
+  Camera would take 1280x720, but its photos in 16:9 would shrink to that, too, as both come from the same list; so they stay.
+- An encoder of our own that uses the phone's would solve it. That is not done.
+
+**The video cannot be watched in Windows' Photos**: "It looks like we don't support this file format". The same is said of an H.264 file made with
+ffmpeg, so it is not the recording. [measured, in the virtual machine] Microsoft's decoder for H.264 is loaded, and the program asks for system
+information class 0x86, which belongs to Microsoft's licence protection and stays "not supported" here. [measured; that this is the reason is
+inferred] So this is left as it is. Movies & TV was not tried. From Android the file can be read and plays.

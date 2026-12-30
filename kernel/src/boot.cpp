@@ -26,6 +26,7 @@
 #include "log.hpp"
 #include "nt/accounts.hpp"
 #include "timezone.hpp"
+#include "nt/haptics.hpp"
 #include "nt/power.hpp"
 #include "nt/protection.hpp"
 #include "phone.hpp"
@@ -37,6 +38,7 @@
 #include "vm.hpp"
 #include "wow/aot.hpp"
 #include "wow/wow.hpp"
+#include "nt/microphone.hpp"
 #include "nt/sound.hpp"
 
 namespace pn {
@@ -202,23 +204,16 @@ static u64 alloc_guest(u64 size, u32 prot = PAGE_READWRITE) {
     return base;
 }
 
-static u64 load_file_readonly(const std::string& host, u64* size_out = nullptr) {
-    int fd = ::open(host.c_str(), O_RDONLY | O_CLOEXEC);
+// A view of the file, as Windows gives of its tables: all processes share the pages.
+static u64 map_file_readonly(const std::string& host) {
+    const int fd = ::open(host.c_str(), O_RDONLY | O_CLOEXEC);
     if (fd < 0) return 0;
     struct stat sb;
-    fstat(fd, &sb);
-    u64 base = alloc_guest(std::max<u64>(sb.st_size, 1));
-    u64 off = 0;
-    while (off < static_cast<u64>(sb.st_size)) {
-        ssize_t n = pread(fd, gp<void>(base + off), sb.st_size - off, off);
-        if (n <= 0) break;
-        off += n;
-    }
+    u64 base = 0;
+    if (fstat(fd, &sb) != 0 || sb.st_size <= 0 ||
+        !nt_success(AddressSpace::get().map_view(base, static_cast<u64>(sb.st_size), MEM_MAPPED, PAGE_READONLY, fd, 0, true, nullptr, wow::zero_bits())))
+        base = 0;
     close(fd);
-    u64 b = base, s = std::max<u64>(sb.st_size, 1);
-    u32 old;
-    AddressSpace::get().protect(b, s, PAGE_READONLY, old);
-    if (size_out) *size_out = sb.st_size;
     return base;
 }
 
@@ -518,7 +513,9 @@ static void install_inherited(const BootSpec& spec) {
     if (console_broker()) *reinterpret_cast<u32*>(g_kusd_rw + kusd::SharedDataFlags) |= 0x40;  // DbgConsoleBrokerEnabled
     wnf_init();
     if (!spec.child && windows_mobile()) wifi_init();
+    if (!spec.child && windows_mobile()) haptics_init();
     if (g_config.phone_boot && !spec.child) sound_init();
+    if (g_config.phone_boot && !spec.child) microphone_init();
     power_init();
     timezone_init();
     update_timezone();
@@ -613,9 +610,9 @@ static void install_inherited(const BootSpec& spec) {
     char acp[32], oem[32];
     std::snprintf(acp, sizeof(acp), "C_%u.NLS", g_config.acp);
     std::snprintf(oem, sizeof(oem), "C_%u.NLS", g_config.oemcp);
-    u64 acp_data = load_file_readonly(system32_file(acp));
-    u64 oem_data = g_config.oemcp == g_config.acp ? acp_data : load_file_readonly(system32_file(oem));
-    u64 case_data = load_file_readonly(system32_file("l_intl.nls"));
+    u64 acp_data = map_file_readonly(system32_file(acp));
+    u64 oem_data = g_config.oemcp == g_config.acp ? acp_data : map_file_readonly(system32_file(oem));
+    u64 case_data = map_file_readonly(system32_file("l_intl.nls"));
     if (!acp_data || !oem_data || !case_data) fatal("missing code page tables (%s, %s, l_intl.nls)", acp, oem);
     *gp<u64>(p + peb::AnsiCodePageData) = acp_data;
     *gp<u64>(p + peb::OemCodePageData) = oem_data;

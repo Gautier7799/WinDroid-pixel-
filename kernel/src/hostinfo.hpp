@@ -25,6 +25,11 @@ struct HostProcess {
     u32 faults = 0, handles = 0;
     std::vector<HostThread> threads;
 };
+// /proc/meminfo, in bytes; 0: it does not say. For the test "budget" POCKETNT_MEMINFO names another file.
+struct PhoneMemory {
+    u64 total, available, cached, swap, swap_free;
+};
+PhoneMemory phone_memory();
 // Bytes that programs can still have; includes what Linux only caches.
 u64 available_memory();
 struct MemoryCounts {  // in bytes; what Windows calls committed is not told apart from what is in use

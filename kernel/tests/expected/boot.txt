@@ -44,10 +44,11 @@ TokenBroker
 UnistoreSvc
 UserDataSvc
 UserManager
+Wcmsvc
 WininetCacheSvc
 WpnUserService
 --- automatic services that do not run
---- 47 running, 0 automatic ones not
+--- 48 running, 1 automatic ones not
 Global\LSA_SUBSYSTEM_INITIALIZED: set
 Global\SC_AutoStartPhase1Done: set
 Global\SC_AutoStartComplete: set
