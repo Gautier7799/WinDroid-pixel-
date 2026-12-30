@@ -158,13 +158,9 @@ class MainActivity : Activity() {
         menu.alpha = if (windows && !beside) 0.5f else 1f
     }
 
+    /** The picture has its surface. Android takes it away when nothing of the page is to be seen any more, not for a question over it. */
     private var surfaceReady = false
     private var resumed = false
-
-    override fun onWindowFocusChanged(hasFocus: Boolean) {
-        super.onWindowFocusChanged(hasFocus)
-        if (::screen.isInitialized) applyDisplayRefreshRate()
-    }
 
     override fun onMultiWindowModeChanged(inMultiWindow: Boolean, config: Configuration) {
         super.onMultiWindowModeChanged(inMultiWindow, config)
@@ -183,7 +179,6 @@ class MainActivity : Activity() {
     override fun onPause() {
         super.onPause()
         resumed = false
-        applyDisplayRefreshRate()
         updater.onActivityPaused(this)
     }
 
@@ -229,8 +224,10 @@ class MainActivity : Activity() {
         }
     }
 
-    // Resolve Auto before the kernel starts, but only vote for a display mode while showing Windows.
-    // A dialog or split screen can take focus without destroying the Surface.
+    /**
+     * Finds the display's highest rate, for Auto and before the kernel starts, and asks for the chosen rate while Windows runs and is seen.
+     * A question or Android's own bar over Windows does not end that: Windows goes on behind it, and the rate would change to and fro.
+     */
     private fun applyDisplayRefreshRate() {
         val d = display
         val current = d?.mode
@@ -241,8 +238,7 @@ class MainActivity : Activity() {
             session.displayMaxRefreshRate = modes.maxOf { kotlin.math.round(it.refreshRate).toInt() }.coerceIn(30, 240)
         }
 
-        val active = surfaceReady && resumed && hasWindowFocus() && !isInMultiWindowMode &&
-            session.state == Session.State.Running
+        val active = surfaceReady && !isInMultiWindowMode && session.state == Session.State.Running
         val hz = if (active && modes.isNotEmpty()) session.targetRefreshRate() else 0
         val mode = if (hz == 0) 0 else modes.minBy { kotlin.math.abs(it.refreshRate - hz) }.modeId
         val attrs = window.attributes
