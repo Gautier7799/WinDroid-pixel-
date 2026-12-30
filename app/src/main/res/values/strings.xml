@@ -75,6 +75,9 @@
     <string name="verbose_log_about">Writes detailed logs (reduces performance; applies from the next start)</string>
     <string name="turn_off">Turn off</string>
     <string name="turn_off_title">Turn off Windows?</string>
+    <string name="restart">Restart</string>
+    <string name="restart_title">Restart Windows?</string>
+    <string name="restart_confirm">Save your work first. Windows will shut down and start again. This can take a while.</string>
     <string name="turn_on">Start Windows</string>
     <string name="off">Windows is off</string>
     <string name="off_hint">Your files and settings are kept.</string>
@@ -104,6 +107,8 @@
     <string name="limit_despite_how">Windows then keeps its processes few by itself: apps in the background are closed sooner, and with many apps open some may not start.</string>
     <string name="camera_blocked">The camera is not allowed</string>
     <string name="camera_blocked_how">Android no longer asks for the camera, because it was refused twice. To use the camera in Windows, allow it on the next page under Permissions, then come back and try again.</string>
+    <string name="microphone_blocked">The microphone is not allowed</string>
+    <string name="microphone_blocked_how">Android no longer asks for the microphone, because it was refused twice. Videos and recordings made in Windows are silent. To record sound, allow the microphone on the next page under Permissions, then come back and try again.</string>
     <string name="camera_blocked_open">Open settings</string>
     <string name="wifi_title">Names of Wi-Fi networks</string>
     <string name="wifi_why">Android gives them only to apps that may know the precise location. With it Windows shows your network’s name and those around. This app uses the permission for nothing else and does not pass on the networks’ addresses.\n\nWithout it Windows is connected all the same; the network is just called “Wi-Fi”.</string>
@@ -115,7 +120,6 @@
     <string name="closing_hint">It saves what is still open. This takes up to 40 seconds.</string>
     <string name="closing_then">It saves what is still open, up to 40 seconds. The new image comes after that.</string>
     <string name="sound_later">The apps of Windows are installed. It has sound from its next start on.</string>
-    <string name="sound_android_is_silent">Android\'s media volume is 0</string>
     <string name="sound_another_app_plays">Another app or a call has the sound</string>
     <string name="sound_no_stream">Android gives no sound output</string>
 
@@ -125,6 +129,12 @@
     <string name="settings_title">Settings</string>
     <string name="settings_line">%1$s: %2$s</string>
     <string name="settings_system">System</string>
+    <string name="pin_screen">Pin WinDroid</string>
+    <string name="unpin_screen">Unpin WinDroid</string>
+    <string name="pin_hint">Keep WinDroid on screen to avoid leaving it by accident. Confirm in Android. To unpin, come back to Settings → System.</string>
+    <string name="pinned_hint">WinDroid is pinned. You can also use the Android unpin gesture. You may need to unlock your phone.</string>
+    <string name="pinned_no_settings">Unpin WinDroid first: Android opens no settings while it is pinned.</string>
+    <string name="pinning_unavailable">Android could not change screen pinning.</string>
     <string name="settings_graphics">Graphics</string>
     <string name="switch_on">On</string>
     <string name="switch_off">Off</string>

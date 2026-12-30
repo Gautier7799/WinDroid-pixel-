@@ -1,6 +1,29 @@
-//! Copies what has changed in the kernel's picture into the window of the app.
-//!
-//! An Android canvas can do that too, but it goes through every pixel twice and takes the whole picture each time.
+//! Shows the kernel's picture in the app's window: uses OpenGL ES 3.0 hardware upload and shader BGRA->RGBX
+//! swizzle when available (zero CPU swizzle), falling back automatically to CPU NEON `ANativeWindow_lock`
+//! copying when EGL/GLES is unavailable.
+
+/// Maximum rows per `glTexSubImage2D` band.
+///
+/// The Android 16 silidroid test VM's GPU has a bug where large single texture uploads are read
+/// 12,288 bytes (3 pages) too early, shifting pixels 192 px right and 2 rows down
+/// (see `docs/research/05-app-packaging.md`). Allocating storage with `NULL` and uploading in
+/// 128-row bands avoids the shift for both full-frame and large partial updates.
+pub const UPLOAD_BAND_ROWS: i32 = 128;
+
+/// Splits the vertical row range `[top, bottom)` into `(y, rows)` bands of at most `max_rows`.
+pub fn upload_bands(top: i32, bottom: i32, max_rows: i32) -> impl Iterator<Item = (i32, i32)> {
+    let step = max_rows.max(1);
+    let mut y = top;
+    std::iter::from_fn(move || {
+        if y >= bottom {
+            return None;
+        }
+        let rows = (bottom - y).min(step);
+        let cur = y;
+        y += rows;
+        Some((cur, rows))
+    })
+}
 
 /// Blue, green, red, nothing: the kernel's order. The window has red first.
 ///
@@ -31,8 +54,9 @@ pub unsafe fn copy_row(mut from: *const u8, mut to: *mut u8, n: usize) {
 
 #[cfg(target_os = "android")]
 mod android {
-    use super::copy_row;
+    use super::{copy_row, upload_bands, UPLOAD_BAND_ROWS};
     use std::ffi::c_void;
+    use std::ptr;
 
     #[repr(C)]
     struct Buffer {
@@ -60,34 +84,353 @@ mod android {
     extern "C" {
         fn ANativeWindow_fromSurface(env: Env, surface: *mut c_void) -> *mut c_void;
         fn ANativeWindow_release(window: *mut c_void);
+        fn ANativeWindow_setBuffersGeometry(window: *mut c_void, width: i32, height: i32, format: i32) -> i32;
         fn ANativeWindow_lock(window: *mut c_void, out: *mut Buffer, dirty: *mut Rect) -> i32;
         fn ANativeWindow_unlockAndPost(window: *mut c_void) -> i32;
+    }
+
+    type EGLDisplay = *mut c_void;
+    type EGLConfig = *mut c_void;
+    type EGLSurface = *mut c_void;
+    type EGLContext = *mut c_void;
+    type EGLBoolean = u32;
+    type EGLint = i32;
+
+    const EGL_DEFAULT_DISPLAY: *mut c_void = ptr::null_mut();
+    const EGL_NO_DISPLAY: EGLDisplay = ptr::null_mut();
+    const EGL_NO_SURFACE: EGLSurface = ptr::null_mut();
+    const EGL_NO_CONTEXT: EGLContext = ptr::null_mut();
+    const EGL_FALSE: EGLBoolean = 0;
+    const EGL_RED_SIZE: EGLint = 0x3024;
+    const EGL_GREEN_SIZE: EGLint = 0x3023;
+    const EGL_BLUE_SIZE: EGLint = 0x3022;
+    const EGL_SURFACE_TYPE: EGLint = 0x3033;
+    const EGL_WINDOW_BIT: EGLint = 0x0004;
+    const EGL_RENDERABLE_TYPE: EGLint = 0x3040;
+    const EGL_OPENGL_ES3_BIT: EGLint = 0x0040;
+    const EGL_NONE: EGLint = 0x3038;
+    const EGL_CONTEXT_CLIENT_VERSION: EGLint = 0x3098;
+    const EGL_WIDTH: EGLint = 0x3057;
+    const EGL_HEIGHT: EGLint = 0x3056;
+
+    #[link(name = "EGL")]
+    extern "C" {
+        fn eglGetDisplay(display_id: *mut c_void) -> EGLDisplay;
+        fn eglInitialize(dpy: EGLDisplay, major: *mut EGLint, minor: *mut EGLint) -> EGLBoolean;
+        fn eglChooseConfig(dpy: EGLDisplay, attrib_list: *const EGLint, configs: *mut EGLConfig, config_size: EGLint, num_config: *mut EGLint) -> EGLBoolean;
+        fn eglCreateWindowSurface(dpy: EGLDisplay, config: EGLConfig, win: *mut c_void, attrib_list: *const EGLint) -> EGLSurface;
+        fn eglCreateContext(dpy: EGLDisplay, config: EGLConfig, share_context: EGLContext, attrib_list: *const EGLint) -> EGLContext;
+        fn eglMakeCurrent(dpy: EGLDisplay, draw: EGLSurface, read: EGLSurface, ctx: EGLContext) -> EGLBoolean;
+        fn eglSwapInterval(dpy: EGLDisplay, interval: EGLint) -> EGLBoolean;
+        fn eglSwapBuffers(dpy: EGLDisplay, surface: EGLSurface) -> EGLBoolean;
+        fn eglQuerySurface(dpy: EGLDisplay, surface: EGLSurface, attribute: EGLint, value: *mut EGLint) -> EGLBoolean;
+        fn eglDestroySurface(dpy: EGLDisplay, surface: EGLSurface) -> EGLBoolean;
+        fn eglDestroyContext(dpy: EGLDisplay, ctx: EGLContext) -> EGLBoolean;
+    }
+
+    type GLuint = u32;
+    type GLint = i32;
+    type GLenum = u32;
+    type GLsizei = i32;
+
+    const GL_TRIANGLES: GLenum = 0x0004;
+    const GL_TEXTURE_2D: GLenum = 0x0DE1;
+    const GL_UNSIGNED_BYTE: GLenum = 0x1401;
+    const GL_RGBA: GLenum = 0x1908;
+    const GL_RGBA8: GLint = 0x8058;
+    const GL_LINEAR: GLint = 0x2601;
+    const GL_CLAMP_TO_EDGE: GLint = 0x812F;
+    const GL_TEXTURE_MAG_FILTER: GLenum = 0x2800;
+    const GL_TEXTURE_MIN_FILTER: GLenum = 0x2801;
+    const GL_TEXTURE_WRAP_S: GLenum = 0x2802;
+    const GL_TEXTURE_WRAP_T: GLenum = 0x2803;
+    const GL_UNPACK_ROW_LENGTH: GLenum = 0x0CF2;
+    const GL_UNPACK_ALIGNMENT: GLenum = 0x0CF5;
+    const GL_VERTEX_SHADER: GLenum = 0x8B31;
+    const GL_FRAGMENT_SHADER: GLenum = 0x8B30;
+    const GL_COMPILE_STATUS: GLenum = 0x8B81;
+    const GL_LINK_STATUS: GLenum = 0x8B82;
+
+    #[link(name = "GLESv3")]
+    extern "C" {
+        fn glCreateShader(ty: GLenum) -> GLuint;
+        fn glShaderSource(shader: GLuint, count: GLsizei, string: *const *const u8, length: *const GLint);
+        fn glCompileShader(shader: GLuint);
+        fn glGetShaderiv(shader: GLuint, pname: GLenum, params: *mut GLint);
+        fn glDeleteShader(shader: GLuint);
+        fn glCreateProgram() -> GLuint;
+        fn glAttachShader(program: GLuint, shader: GLuint);
+        fn glLinkProgram(program: GLuint);
+        fn glGetProgramiv(program: GLuint, pname: GLenum, params: *mut GLint);
+        fn glDeleteProgram(program: GLuint);
+        fn glUseProgram(program: GLuint);
+        fn glGenTextures(n: GLsizei, textures: *mut GLuint);
+        fn glBindTexture(target: GLenum, texture: GLuint);
+        fn glTexParameteri(target: GLenum, pname: GLenum, param: GLint);
+        fn glTexImage2D(target: GLenum, level: GLint, internalformat: GLint, width: GLsizei, height: GLsizei, border: GLint, format: GLenum, ty: GLenum, pixels: *const c_void);
+        fn glTexSubImage2D(target: GLenum, level: GLint, xoffset: GLint, yoffset: GLint, width: GLsizei, height: GLsizei, format: GLenum, ty: GLenum, pixels: *const c_void);
+        fn glDeleteTextures(n: GLsizei, textures: *const GLuint);
+        fn glPixelStorei(pname: GLenum, param: GLint);
+        fn glViewport(x: GLint, y: GLint, width: GLsizei, height: GLsizei);
+        fn glDrawArrays(mode: GLenum, first: GLint, count: GLsizei);
+        fn glGenVertexArrays(n: GLsizei, arrays: *mut GLuint);
+        fn glBindVertexArray(array: GLuint);
+        fn glDeleteVertexArrays(n: GLsizei, arrays: *const GLuint);
+    }
+
+    const VERT_SRC: &[u8] = b"#version 300 es\n\
+out vec2 v_uv;\n\
+void main() {\n\
+    vec2 p = vec2((gl_VertexID == 1) ? 3.0 : -1.0, (gl_VertexID == 2) ? 3.0 : -1.0);\n\
+    v_uv = vec2(p.x * 0.5 + 0.5, 0.5 - p.y * 0.5);\n\
+    gl_Position = vec4(p, 0.0, 1.0);\n\
+}\n\0";
+
+    // highp is required for 1440x2560 texture coordinates: mediump (16-bit float) has only 10
+    // mantissa bits, leaving half of the 2560 rows off by more than a quarter texel on Mali GPUs.
+    const FRAG_SRC: &[u8] = b"#version 300 es\n\
+precision highp float;\n\
+in vec2 v_uv;\n\
+uniform sampler2D u_tex;\n\
+out vec4 o_color;\n\
+void main() {\n\
+    vec4 c = texture(u_tex, v_uv);\n\
+    o_color = vec4(c.b, c.g, c.r, 1.0);\n\
+}\n\0";
+
+    struct GlState {
+        dpy: EGLDisplay,
+        surf: EGLSurface,
+        ctx: EGLContext,
+        prog: GLuint,
+        vao: GLuint,
+        tex: GLuint,
+        tex_w: i32,
+        tex_h: i32,
+    }
+
+    impl GlState {
+        unsafe fn compile(ty: GLenum, src: &[u8]) -> Option<GLuint> {
+            let s = glCreateShader(ty);
+            if s == 0 { return None; }
+            let ptr = src.as_ptr();
+            let len = (src.len() - 1) as GLint;
+            glShaderSource(s, 1, &ptr, &len);
+            glCompileShader(s);
+            let mut ok = 0;
+            glGetShaderiv(s, GL_COMPILE_STATUS, &mut ok);
+            if ok == 0 {
+                glDeleteShader(s);
+                return None;
+            }
+            Some(s)
+        }
+
+        unsafe fn new(anw: *mut c_void) -> Option<Self> {
+            let dpy = eglGetDisplay(EGL_DEFAULT_DISPLAY);
+            if dpy == EGL_NO_DISPLAY { return None; }
+            let mut maj = 0;
+            let mut min = 0;
+            if eglInitialize(dpy, &mut maj, &mut min) == EGL_FALSE { return None; }
+            let cfg_attrs = [
+                EGL_SURFACE_TYPE, EGL_WINDOW_BIT,
+                EGL_RENDERABLE_TYPE, EGL_OPENGL_ES3_BIT,
+                EGL_RED_SIZE, 8,
+                EGL_GREEN_SIZE, 8,
+                EGL_BLUE_SIZE, 8,
+                EGL_NONE,
+            ];
+            let mut cfg: EGLConfig = ptr::null_mut();
+            let mut n = 0;
+            if eglChooseConfig(dpy, cfg_attrs.as_ptr(), &mut cfg, 1, &mut n) == EGL_FALSE || n == 0 {
+                return None;
+            }
+            let surf = eglCreateWindowSurface(dpy, cfg, anw, ptr::null());
+            if surf == EGL_NO_SURFACE { return None; }
+            let ctx_attrs = [EGL_CONTEXT_CLIENT_VERSION, 3, EGL_NONE];
+            let ctx = eglCreateContext(dpy, cfg, EGL_NO_CONTEXT, ctx_attrs.as_ptr());
+            if ctx == EGL_NO_CONTEXT {
+                eglDestroySurface(dpy, surf);
+                return None;
+            }
+            if eglMakeCurrent(dpy, surf, surf, ctx) == EGL_FALSE {
+                eglDestroyContext(dpy, ctx);
+                eglDestroySurface(dpy, surf);
+                return None;
+            }
+            // DWM already paces frames to the display clock; avoid stalling an extra VSync here.
+            eglSwapInterval(dpy, 0);
+
+            let vs = match Self::compile(GL_VERTEX_SHADER, VERT_SRC) {
+                Some(v) => v,
+                None => { Self::teardown_egl(dpy, surf, ctx); return None; }
+            };
+            let fs = match Self::compile(GL_FRAGMENT_SHADER, FRAG_SRC) {
+                Some(f) => f,
+                None => { glDeleteShader(vs); Self::teardown_egl(dpy, surf, ctx); return None; }
+            };
+            let prog = glCreateProgram();
+            glAttachShader(prog, vs);
+            glAttachShader(prog, fs);
+            glLinkProgram(prog);
+            glDeleteShader(vs);
+            glDeleteShader(fs);
+            let mut ok = 0;
+            glGetProgramiv(prog, GL_LINK_STATUS, &mut ok);
+            if ok == 0 {
+                glDeleteProgram(prog);
+                Self::teardown_egl(dpy, surf, ctx);
+                return None;
+            }
+            let mut vao = 0;
+            glGenVertexArrays(1, &mut vao);
+            let mut tex = 0;
+            glGenTextures(1, &mut tex);
+            glBindTexture(GL_TEXTURE_2D, tex);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+            glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
+            glUseProgram(prog);
+            glBindVertexArray(vao);
+            Some(Self { dpy, surf, ctx, prog, vao, tex, tex_w: 0, tex_h: 0 })
+        }
+
+        unsafe fn teardown_egl(dpy: EGLDisplay, surf: EGLSurface, ctx: EGLContext) {
+            eglMakeCurrent(dpy, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
+            eglDestroyContext(dpy, ctx);
+            eglDestroySurface(dpy, surf);
+        }
+
+        /// Uploads `[left, right) x [top, bottom)` in 128-row bands so both full-frame and large
+        /// partial updates avoid the Android 16 VM GPU 3-page (12,288-byte) read-offset bug.
+        unsafe fn upload_rect(&self, from: *const u8, stride: i32, left: i32, top: i32, right: i32, bottom: i32) {
+            let w = right - left;
+            if w <= 0 || bottom <= top {
+                return;
+            }
+            for (y, rows) in upload_bands(top, bottom, UPLOAD_BAND_ROWS) {
+                let sub = from.add(y as usize * stride as usize + left as usize * 4);
+                glTexSubImage2D(GL_TEXTURE_2D, 0, left, y, w, rows, GL_RGBA, GL_UNSIGNED_BYTE, sub as *const c_void);
+            }
+        }
+
+        unsafe fn draw(&mut self, from: *const u8, stride: i32, width: i32, height: i32, left: i32, top: i32, right: i32, bottom: i32) -> i32 {
+            if width <= 0 || height <= 0 || stride < width.saturating_mul(4) || (stride & 3) != 0 {
+                return -1;
+            }
+            let began = std::time::Instant::now();
+            glBindTexture(GL_TEXTURE_2D, self.tex);
+            glPixelStorei(GL_UNPACK_ROW_LENGTH, stride / 4);
+            if self.tex_w != width || self.tex_h != height {
+                // Allocate empty storage first, then upload in 128-row bands (see UPLOAD_BAND_ROWS).
+                glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, width, height, 0, GL_RGBA, GL_UNSIGNED_BYTE, ptr::null());
+                self.tex_w = width;
+                self.tex_h = height;
+                self.upload_rect(from, stride, 0, 0, width, height);
+            } else {
+                let l = left.clamp(0, width);
+                let t = top.clamp(0, height);
+                let r = right.clamp(l, width);
+                let b = bottom.clamp(t, height);
+                if r > l && b > t {
+                    let dirty_px = (r - l) as i64 * (b - t) as i64;
+                    let total_px = width as i64 * height as i64;
+                    if dirty_px * 2 >= total_px {
+                        // Orphan/ghost texture storage on large updates so the GPU does not stall waiting
+                        // for the prior frame, then upload in 128-row bands to stay pixel-exact on the VM.
+                        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, width, height, 0, GL_RGBA, GL_UNSIGNED_BYTE, ptr::null());
+                        self.upload_rect(from, stride, 0, 0, width, height);
+                    } else {
+                        self.upload_rect(from, stride, l, t, r, b);
+                    }
+                }
+            }
+            let mut sw = 0;
+            let mut sh = 0;
+            eglQuerySurface(self.dpy, self.surf, EGL_WIDTH, &mut sw);
+            eglQuerySurface(self.dpy, self.surf, EGL_HEIGHT, &mut sh);
+            if sw > 0 && sh > 0 {
+                glViewport(0, 0, sw, sh);
+            }
+            glUseProgram(self.prog);
+            glBindVertexArray(self.vao);
+            glDrawArrays(GL_TRIANGLES, 0, 3);
+            let took = began.elapsed().as_micros() as i32;
+            if eglSwapBuffers(self.dpy, self.surf) == EGL_FALSE { -1 } else { took }
+        }
+    }
+
+    impl Drop for GlState {
+        fn drop(&mut self) {
+            unsafe {
+                eglMakeCurrent(self.dpy, self.surf, self.surf, self.ctx);
+                glDeleteTextures(1, &self.tex);
+                glDeleteVertexArrays(1, &self.vao);
+                glDeleteProgram(self.prog);
+                Self::teardown_egl(self.dpy, self.surf, self.ctx);
+            }
+        }
+    }
+
+    struct WindowState {
+        anw: *mut c_void,
+        gl: Option<GlState>,
+        gl_tried: bool,
+        cpu_geom_set: bool,
     }
 
     /// `Native.open(Surface): Long`, 0 if it is gone.
     #[no_mangle]
     unsafe extern "system" fn Java_run_w10m_app_Native_open(env: Env, _: *mut c_void, surface: *mut c_void) -> i64 {
-        ANativeWindow_fromSurface(env, surface) as i64
+        let anw = ANativeWindow_fromSurface(env, surface);
+        if anw.is_null() { return 0; }
+        Box::into_raw(Box::new(WindowState { anw, gl: None, gl_tried: false, cpu_geom_set: false })) as i64
     }
 
     #[no_mangle]
-    unsafe extern "system" fn Java_run_w10m_app_Native_close(_: Env, _: *mut c_void, window: i64) {
-        ANativeWindow_release(window as *mut c_void);
+    unsafe extern "system" fn Java_run_w10m_app_Native_close(_: Env, _: *mut c_void, handle: i64) {
+        if handle == 0 { return; }
+        let state = Box::from_raw(handle as *mut WindowState);
+        let anw = state.anw;
+        drop(state);
+        ANativeWindow_release(anw);
     }
 
     /// `Native.draw(window, ByteBuffer, stride in bytes, width, height, left, top, right, bottom): Int`: how long the
-    /// copying took in microseconds, or less than 0 when there is no buffer for it. The caller has looked that the memory
-    /// is as large as it says.
+    /// upload/copy took in microseconds, or less than 0 when there is no buffer for it. The caller has looked that the
+    /// memory is as large as it says.
     #[no_mangle]
     #[allow(clippy::too_many_arguments)]
-    unsafe extern "system" fn Java_run_w10m_app_Native_draw(env: Env, _: *mut c_void, window: i64, picture: *mut c_void, stride: i32, width: i32, height: i32, left: i32, top: i32, right: i32, bottom: i32) -> i32 {
+    unsafe extern "system" fn Java_run_w10m_app_Native_draw(env: Env, _: *mut c_void, handle: i64, picture: *mut c_void, stride: i32, width: i32, height: i32, left: i32, top: i32, right: i32, bottom: i32) -> i32 {
+        if handle == 0 { return -1; }
+        let state = &mut *(handle as *mut WindowState);
         let address: extern "system" fn(Env, *mut c_void) -> *const u8 = std::mem::transmute((**env)[GET_DIRECT_BUFFER_ADDRESS]);
         let from = address(env, picture);
-        let window = window as *mut c_void;
+        if from.is_null() { return -1; }
+
+        if !state.gl_tried {
+            state.gl_tried = true;
+            state.gl = GlState::new(state.anw);
+        }
+        if let Some(gl) = state.gl.as_mut() {
+            let took = gl.draw(from, stride, width, height, left, top, right, bottom);
+            if took >= 0 { return took; }
+            // Surface lost or swap failed; drop GL state so next surface recreates cleanly.
+            state.gl = None;
+            return -1;
+        }
+
+        // Fallback CPU path (ANativeWindow_lock + NEON BGRA->RGBX copy)
+        if !state.cpu_geom_set {
+            ANativeWindow_setBuffersGeometry(state.anw, width, height, 2); // WINDOW_FORMAT_RGBX_8888
+            state.cpu_geom_set = true;
+        }
         let mut b: Buffer = std::mem::zeroed();
         // It comes back larger when the buffer does not have the picture before this one.
         let mut r = Rect { left, top, right, bottom };
-        if from.is_null() || ANativeWindow_lock(window, &mut b, &mut r) != 0 {
+        if ANativeWindow_lock(state.anw, &mut b, &mut r) != 0 {
             return -1;
         }
         let began = std::time::Instant::now();
@@ -96,18 +439,38 @@ mod android {
             let (left, top) = (r.left.max(0), r.top.max(0));
             let (right, bottom) = (r.right.min(width).min(b.width), r.bottom.min(height).min(b.height));
             for y in top..bottom {
-                let from = from.add(y as usize * stride as usize + left as usize * 4);
-                let to = (b.bits as *mut u8).add((y as usize * b.stride as usize + left as usize) * 4);
-                copy_row(from, to, (right - left).max(0) as usize);
+                let src = from.add(y as usize * stride as usize + left as usize * 4);
+                let dst = (b.bits as *mut u8).add((y as usize * b.stride as usize + left as usize) * 4);
+                copy_row(src, dst, (right - left).max(0) as usize);
             }
         }
         let took = began.elapsed().as_micros() as i32;
-        if ANativeWindow_unlockAndPost(window) != 0 { -1 } else { took }
+        if ANativeWindow_unlockAndPost(state.anw) != 0 { -1 } else { took }
     }
 }
 
 #[cfg(test)]
 mod tests {
+    use super::{upload_bands, UPLOAD_BAND_ROWS};
+
+    #[test]
+    fn upload_bands_covers_exact_rows() {
+        let full: Vec<_> = upload_bands(0, 2560, UPLOAD_BAND_ROWS).collect();
+        assert_eq!(full.len(), 20);
+        assert_eq!(full.first(), Some(&(0, 128)));
+        assert_eq!(full.last(), Some(&(2432, 128)));
+        assert_eq!(full.iter().map(|&(_, r)| r).sum::<i32>(), 2560);
+
+        let partial: Vec<_> = upload_bands(5, 200, UPLOAD_BAND_ROWS).collect();
+        assert_eq!(partial, vec![(5, 128), (133, 67)]);
+
+        let small: Vec<_> = upload_bands(10, 50, UPLOAD_BAND_ROWS).collect();
+        assert_eq!(small, vec![(10, 40)]);
+
+        assert!(upload_bands(10, 10, UPLOAD_BAND_ROWS).next().is_none());
+        assert!(upload_bands(20, 10, UPLOAD_BAND_ROWS).next().is_none());
+    }
+
     #[test]
     #[cfg(target_arch = "aarch64")]
     fn red_and_blue_change_places() {

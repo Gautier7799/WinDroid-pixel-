@@ -99,6 +99,7 @@ enum class Op : u32 {
     DepthState, Raster, StreamTargets,
     ClearTarget, ClearDepth, ClearUav, Draw, DrawIndexed, DrawIndirect, Dispatch, DispatchIndirect, DrawAuto, BeginQuery, EndQuery, Predicate,
     CreateQuery, DestroyQuery, CopyCount,
+    ConstantRanges, ClearRects,
 };
 
 struct Command {
@@ -134,7 +135,7 @@ struct BlendTarget { u32 enable, src, dst, op, src_alpha, dst_alpha, op_alpha, m
 struct BlendCmd : Command { u32 id, coverage; BlendTarget target[8]; };
 struct StencilFace { u32 fail, depth_fail, pass, func; };
 struct DepthCmd : Command { u32 id, enable, write, func, stencil, read_mask, write_mask, pad; StencilFace front, back; };
-struct RasterCmd : Command { u32 id, fill, cull, ccw; int32_t bias; float clamp, slope; u32 depth_clip, scissor, multisample, line_aa, pad; };
+struct RasterCmd : Command { u32 id, fill, cull, ccw; int32_t bias; float clamp, slope; u32 depth_clip, scissor, multisample, line_aa, samples; };  // samples: without a target, or 0
 struct SamplerCmd : Command { u32 id, filter, address[3]; float lod_bias; u32 anisotropy, func; float border[4], min_lod, max_lod; };
 struct TransferCmd : Command {
     u32 image, mip, layer;
@@ -147,7 +148,7 @@ struct CopyImageCmd : Command { u32 to, to_mip, to_layer, x, y, z, from, from_mi
 struct VertexBuffer { u32 buffer, stride, offset; };
 struct VertexBuffersCmd : Command { u32 start, count; /* VertexBuffer, padded */ };
 struct IndexBufferCmd : Command { u32 buffer, format, offset, pad; };
-struct BindCmd : Command { u32 stage, start, count, pad; /* numbers, padded */ };
+struct BindCmd : Command { u32 stage, start, count, pad; /* numbers, padded; for ConstantRanges then where each begins, in bytes */ };
 struct TargetsCmd : Command { u32 target[8], depth, uav_start, uav_count, pad; u32 uav[64], counts[64]; };
 struct UavsCmd : Command { u32 start, count; u32 uav[64], counts[64]; };
 struct ViewportsCmd : Command { u32 count, pad; float v[16][6]; };
@@ -155,6 +156,8 @@ struct ScissorsCmd : Command { u32 count, pad; int32_t r[16][4]; };
 struct BlendStateCmd : Command { u32 id, mask; float factor[4]; };
 struct StreamTargetsCmd : Command { u32 buffer[4], offset[4]; Place counter[4]; };
 struct ClearCmd : Command { u32 view, flags; union { float f[4]; u32 u[4]; }; };  // flags: Depth 1 and stencil 2; UAVs: 1 as numbers
+struct Area { int32_t left, top, right, bottom; };
+struct ClearRectsCmd : ClearCmd { u32 count, pad; /* Areas; of a buffer, elements from left to right */ };
 struct DrawCmd : Command { u32 count, instances, start; int32_t base; u32 first_instance, pad; };
 struct IndirectCmd : Command { u32 buffer, offset, indexed, pad; };
 struct DispatchCmd : Command { u32 x, y, z, pad; };

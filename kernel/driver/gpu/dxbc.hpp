@@ -36,6 +36,7 @@ struct Key {
     u8 out[8] = {};             // pixel shader: the same for each render target
     u8 alpha_red = 0;           // pixel shader: the render targets (bits) whose red takes the shader's alpha
     uint64_t alpha_uavs = 0;    // the typed UAVs (bits) of which the same is true
+    u8 large[16] = {};          // the DXGI formats of the typed buffers in the first slots that have more elements than a texel buffer may have
     bool link_all = false;      // the next stage is not the rasterizer: it reads system values as plain registers
     bool dual_source = false;   // pixel shader: o1 is the second source of target 0's blending
     u8 patch = 0;               // hull shader: control points that come in
@@ -47,9 +48,13 @@ struct Key {
         if (alpha_red != o.alpha_red || alpha_uavs != o.alpha_uavs || link_all != o.link_all || dual_source != o.dual_source || patch != o.patch || pass != o.pass || so_id != o.so_id) return false;
         for (int i = 0; i < 32; ++i) if (in[i] != o.in[i]) return false;
         for (int i = 0; i < 8; ++i) if (out[i] != o.out[i]) return false;
+        for (int i = 0; i < 16; ++i) if (large[i] != o.large[i]) return false;
         return true;
     }
 };
+
+// Whether a shader can read a typed buffer of this format as plain words, by Key::large.
+bool reads_words(u32 format);
 
 struct Info {
     Stage stage = Stage::Pixel;

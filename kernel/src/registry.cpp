@@ -25,6 +25,7 @@
 #include "owner.hpp"
 #include "log.hpp"
 #include "thread.hpp"
+#include "nt/microphone.hpp"
 #include "nt/sound.hpp"
 #include "win32k/session.hpp"
 
@@ -1603,6 +1604,131 @@ NTSTATUS reg_delete_value(RegNode& n, const std::u16string& name) {
     return 0xC0000034;
 }
 
+// Windows' own Wi-Fi service and ours beside it (docs/research/10-wifi.md, section 4). The image has the first switched off and does
+// not know the second, whose file comes with the app. Where the file is, the drive gets what an image gets that is made with
+// crates/w10m-image/profiles/wifi.toml; an image that knows the service has said all of this itself. Nothing of it is kept: what
+// somebody changes in Windows, WlanSvc switched off for instance, comes after it, and without the file all is as it was.
+static void wifi_services(RegNode& machine, RegNode& control_set) {
+    RegNode& services = ensure(control_set, u"Services", false);
+    RegNode* wlan = reg_child(services, u"WlanSvc");
+    if (!wlan || reg_child(services, u"pntwifi") || access(path_on_c(u"\\Windows\\System32\\pntwifi.dll").c_str(), F_OK) != 0) return;
+    RegNode* lists = &machine;
+    for (const char16_t* k : {u"SOFTWARE", u"Microsoft", u"Windows NT", u"CurrentVersion", u"Svchost"}) lists = &ensure(*lists, k, false);
+    auto set_list = [](RegNode& n, const std::u16string& name, std::initializer_list<std::u16string> all) {
+        std::u16string z;
+        for (const std::u16string& one : all) z += one + u'\0';
+        z.push_back(0);
+        reg_set_value(n, name, reg::REG_MULTI_SZ, reinterpret_cast<const u8*>(z.data()), z.size() * 2);
+    };
+    // Both into the group netsvcs, whose process runs in any case: Android counts processes.
+    auto move = [&](const char16_t* list, const std::u16string& service, bool in) {
+        const RegValue* v = reg_value(*lists, list);
+        if (!v || v->type != reg::REG_MULTI_SZ) return;
+        const std::u16string old(reinterpret_cast<const char16_t*>(v->data.data()), v->data.size() / 2);
+        std::u16string now;
+        for (size_t at = 0, end; at < old.size() && old[at]; at = end + 1) {
+            end = std::min(old.find(u'\0', at), old.size());
+            if (const std::u16string one = old.substr(at, end - at); upcase(one) != upcase(service)) now += one + u'\0';
+        }
+        if (in) now += service + u'\0';
+        now.push_back(0);
+        reg_set_value(*lists, list, reg::REG_MULTI_SZ, reinterpret_cast<const u8*>(now.data()), now.size() * 2);
+    };
+    const std::u16string host = u"%SystemRoot%\\system32\\svchost.exe -k netsvcs";
+    move(u"LocalSystemNetworkRestricted", u"WlanSvc", false);
+    move(u"netsvcs", u"WlanSvc", true);
+    move(u"netsvcs", u"pntwifi", true);
+    set_dword(*wlan, u"Start", 2);  // as Microsoft's package has it
+    set_sz(*wlan, u"ImagePath", host, reg::REG_EXPAND_SZ);
+    set_list(*wlan, u"DependOnService", {u"RpcSs"});  // without the driver nativewifip: the kernel answers in its place
+    RegNode* page = &control_set;  // the Wi-Fi tile and page take their list from here
+    for (const char16_t* k : {u"Control", u"NetworkUxManager", u"Windows.Networking.UX.Internal.WlanMediaManager"}) page = &ensure(*page, k, false);
+    set_dword(*page, u"Active", 1);
+
+    RegNode& ours = ensure(services, u"pntwifi", false);
+    set_dword(ours, u"Type", 0x20);
+    set_dword(ours, u"Start", 2);
+    set_dword(ours, u"ErrorControl", 1);
+    set_sz(ours, u"ImagePath", host, reg::REG_EXPAND_SZ);
+    set_sz(ours, u"ObjectName", u"LocalSystem");
+    set_list(ours, u"DependOnService", {u"WlanSvc"});
+    set_list(ours, u"RequiredPrivileges", {u"SeChangeNotifyPrivilege", u"SeImpersonatePrivilege"});
+    set_sz(ensure(ours, u"Parameters", false), u"ServiceDll", u"%SystemRoot%\\System32\\pntwifi.dll", reg::REG_EXPAND_SZ);
+    // SERVICE_FAILURE_ACTIONS: when Android has ended their process, this one is started after 1 second, then 5, then every 30, and
+    // WlanSvc with it, which it depends on. Without this Wi-Fi was still gone after four minutes (docs/research/10-wifi.md, 10).
+    constexpr u32 kDay = 86400, kRestart = 1;
+    const u32 again[] = {kDay, 0, 0, 3, 20, kRestart, 1000, kRestart, 5000, kRestart, 30000};
+    reg_set_value(ours, u"FailureActions", reg::REG_BINARY, reinterpret_cast<const u8*>(again), sizeof again);
+}
+
+// The endpoint of the microphone. AudioEndpointBuilder makes endpoints for devices with a plugin (nt/sound.cpp), but only
+// ones that play: it reads the direction for the name, and leaves the data flow at 0. So this one is there from the
+// beginning, with what it writes for the loudspeaker, and nt/microphone.cpp announces it as one of an earlier session.
+static void recording_endpoint(RegNode& machine) {
+    RegNode* all = &machine;
+    for (const char16_t* k : {u"SOFTWARE", u"Microsoft", u"Windows", u"CurrentVersion", u"MMDevices"}) all = &ensure(*all, k, false);
+    // The service writes this at its first start, and before that removes the endpoints that it finds.
+    set_sz(*all, u"DataVersion", u"10.0." + widen(std::to_string(g_config.build)));
+    all = &ensure(ensure(*all, u"Audio", false), u"Capture", false);
+    RegNode& endpoint = ensure(*all, microphone_plugin::kEndpoint, false);
+    set_dword(endpoint, u"DeviceState", 1);  // active
+    RegNode& p = ensure(endpoint, u"Properties", false);
+    const std::u16string id = std::u16string(u"{0.0.1.00000000}.") + microphone_plugin::kEndpoint;
+    set_sz(p, u"{a45c254e-df1c-4efd-8020-67d146a850e0},2", u"Microphone");
+    set_sz(p, u"{a45c254e-df1c-4efd-8020-67d146a850e0},24", u"ROOT");
+    set_sz(p, u"{b3f8fa53-0004-438e-9003-51a46e139bfc},2", u"{1}." + std::u16string(microphone_plugin::kDevice));
+    set_sz(p, u"{b3f8fa53-0004-438e-9003-51a46e139bfc},6", u"Phone");
+    set_sz(p, u"{259abffc-50a7-47ce-af08-68c9a7d73366},12", u"%windir%\\system32\\mmres.dll,-3014");
+    set_sz(p, u"{1da5d803-d492-4edd-8c23-e0c0ffee7f0e},8", u"{DFF21BE1-F70F-11D0-B917-00A0C9223196}");  // KSNODETYPE_MICROPHONE
+    set_sz(p, u"{9c119480-ddc2-4954-a150-5bd240d454ad},1", u"\\\\?\\SWD#MMDEVAPI#" + id + u"#{2eef81be-33fa-4800-9670-1cd474972c3f}");
+    set_sz(p, u"{9c119480-ddc2-4954-a150-5bd240d454ad},2", u"SWD\\MMDEVAPI\\" + id);
+    // The device with the plugin. The service removes an endpoint whose device it does not find.
+    std::u16string device = microphone_plugin::kDevice;
+    std::replace(device.begin(), device.end(), u'\\', u'#');
+    set_sz(p, u"{12d83bd7-cf12-46be-8540-812710d3021c},3", u"\\\\?\\" + device + u"#{9f2f7b66-65ac-4fa6-8ae4-123c78b89313}");
+    set_dword(p, u"{1da5d803-d492-4edd-8c23-e0c0ffee7f0e},0", 4);  // the form: Microphone
+    set_dword(p, u"{b3f8fa53-0004-438e-9003-51a46e139bfc},0", 1);
+    auto variant = [&](const char16_t* name, u32 type, std::initializer_list<u8> data) {  // as PROPVARIANTs are kept: type, 1, data
+        std::vector<u8> v = {static_cast<u8>(type), 0, 0, 0, 1, 0, 0, 0};
+        v.insert(v.end(), data);
+        reg_set_value(p, name, reg::REG_BINARY, v.data(), static_cast<u32>(v.size()));
+    };
+    constexpr u32 kBool = 0xB, kBlob = 0x41, kClass = 0x48;
+    variant(u"{12d83bd7-cf12-46be-8540-812710d3021c},1", kClass, {0x37, 0x4c, 0x1e, 0x8d, 0x92, 0x5a, 0x6b, 0x4f, 0xb3, 0x08, 0xe6, 0x4f, 0x21, 0x7c, 0x90, 0x5d});
+    variant(u"{b3f8fa53-0004-438e-9003-51a46e139bfc},24", kBool, {0xff, 0xff, 0, 0});
+    variant(u"{b3f8fa53-0004-438e-9003-51a46e139bfc},27", kBool, {0, 0, 0, 0});
+    variant(u"{e4870e26-3cc5-4cd2-ba46-ca0a9a70ed04},1", kBlob, {0xa0, 0x86, 1, 0, 0, 0, 0, 0});  // a period of 10 ms
+    // When it was last connected, a SYSTEMTIME: today. Without one it cannot become the default device.
+    const time_t now = time(nullptr);
+    tm day;
+    gmtime_r(&now, &day);
+    const u32 year = static_cast<u32>(day.tm_year) + 1900;
+    variant(u"{b3f8fa53-0004-438e-9003-51a46e139bfc},15", kBlob,
+            {static_cast<u8>(year), static_cast<u8>(year >> 8), static_cast<u8>(day.tm_mon + 1), 0, static_cast<u8>(day.tm_wday), 0,
+             static_cast<u8>(day.tm_mday), 0, 0, 0, 0, 0, 0, 0, 0, 0});
+    // WAVEFORMATEXTENSIBLE, 48000 Hz, stereo: what the plugin gives (16 bits), and what the engine makes of it (float). Of all,
+    // and with the modes DEFAULT (2) and RAW (3), of which a recording endpoint has the second. If one is missing Audiosrv asks
+    // the hardware's topology, which a plugin does not have, and refuses with "unsupported format".
+    variant(u"{f19f064d-082c-4e27-bc73-6882a1bb8e4c},0", kBlob, {0xfe, 0xff, 2, 0, 0x80, 0xbb, 0, 0, 0, 0xee, 2, 0, 4, 0, 16, 0, 22, 0, 16, 0, 3, 0, 0, 0,
+                                                                 1, 0, 0, 0, 0, 0, 0x10, 0, 0x80, 0, 0, 0xaa, 0, 0x38, 0x9b, 0x71});
+    for (const char16_t* name : {u"{e4870e26-3cc5-4cd2-ba46-ca0a9a70ed04},0", u"{3d6e1656-2e50-4c4c-8d85-d0acae3c6c68},2", u"{3d6e1656-2e50-4c4c-8d85-d0acae3c6c68},3",
+                                 u"{624f56de-fd24-473e-814a-de40aacaed16},2", u"{624f56de-fd24-473e-814a-de40aacaed16},3"})
+        variant(name, kBlob, {0xfe, 0xff, 2, 0, 0x80, 0xbb, 0, 0, 0, 0xdc, 5, 0, 8, 0, 32, 0, 22, 0, 32, 0, 3, 0, 0, 0,
+                              3, 0, 0, 0, 0, 0, 0x10, 0, 0x80, 0, 0, 0xaa, 0, 0x38, 0x9b, 0x71});
+}
+
+// Media Foundation records with a buffer of 10 ms if a program wants no delay, as Camera does, and what does not fit in is lost.
+// Encoding a picture of a video in software takes longer than that. This value of its own, in 100 ns, is the length instead; it
+// is no delay, for the sound is still taken out as soon as it is there.
+static void recording_buffer(RegNode& machine) {
+    for (const bool wow32 : {false, true}) {
+        RegNode* k = &ensure(machine, u"SOFTWARE", false);
+        if (wow32) k = &ensure(*k, u"WowAA32Node", false);
+        for (const char16_t* name : {u"Microsoft", u"Windows Media Foundation", u"Platform", u"SAC"}) k = &ensure(*k, name, false);
+        set_dword(*k, u"PullModeBufferDuration", 10'000'000);
+    }
+}
+
 // The hives, and what is different here from the phone that they are of. All without the journal.
 static void mount_all() {
     const std::u16string user_sid = owner_sid();
@@ -1677,13 +1803,17 @@ static void mount_all() {
     ensure(*installer, u"Folders", false);
     ensure(ensure(ensure(*installer, u"UserData", false), u"S-1-5-18", false), u"Patches", false);
 
-    // Sound: the class of our endpoint plugin (driver/speaker), which Windows' audio service loads below its mixer.
-    if (speaker_is_on_the_drive()) {
+    // Sound: the classes of our endpoint plugins (driver/speaker, driver/microphone), which Windows' audio service loads below its mixer.
+    auto plugin = [&](const char16_t* id, const char16_t* file) {
         RegNode* cls = &machine;
-        for (const std::u16string& k : {std::u16string(u"SOFTWARE"), std::u16string(u"Classes"), std::u16string(u"CLSID"), std::u16string(speaker::kClass), std::u16string(u"InprocServer32")})
-            cls = &ensure(*cls, k.c_str(), false);
-        set_sz(*cls, u"", u"%SystemRoot%\\System32\\" + std::u16string(speaker::kFile), reg::REG_EXPAND_SZ);
+        for (const char16_t* k : {u"SOFTWARE", u"Classes", u"CLSID", id, u"InprocServer32"}) cls = &ensure(*cls, k, false);
+        set_sz(*cls, u"", u"%SystemRoot%\\System32\\" + std::u16string(file), reg::REG_EXPAND_SZ);
         set_sz(*cls, u"ThreadingModel", u"Both");
+    };
+    if (speaker_is_on_the_drive()) plugin(speaker::kClass, speaker::kFile);
+    if (microphone_is_on_the_drive()) {
+        plugin(microphone_plugin::kClass, microphone_plugin::kFile);
+        if (speaker_is_on_the_drive() && apps_are_installed()) recording_endpoint(machine), recording_buffer(machine);
     }
     // Older kernels had a driver of their own for sound, and wrote this file for it. The image has none.
     const std::string ini = path_on_c(u"\\Windows\\system.ini");
@@ -1769,6 +1899,7 @@ static void mount_all() {
             set_sz(nic, u"NameServer", u"192.0.2.53");
         }
     }
+    wifi_services(machine, ensure(*system, widen(set), false));
     // The image lets the audio services wait for somebody to start them, as without a device they are only more processes.
     // With one they start by themselves again: 2 is the value of Microsoft's packages. Anybody else's choice stays.
     if (speaker_is_on_the_drive() && apps_are_installed())

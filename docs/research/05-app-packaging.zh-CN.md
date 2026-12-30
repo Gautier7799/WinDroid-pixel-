@@ -187,20 +187,27 @@ adb shell run-as run.w10m.app cat files/kernel.log
 
 `app/probe/build.sh screen` 构建另一个替身：它用会话协议发送测试图，并记录收到的输入。用它核对了颜色、行宽、位置、触摸坐标和按键，都正确【实测】。
 
-**虚拟机的 GPU 有一个错误**：用硬件画布画大位图时，会从早若干页处取图，画面水平错开。先前看到早 4096 字节，
-改为固定 1440×2560 后又看到早 8192 字节，所以“多加一行”的规避办法不可靠，已经去掉。
-现在应用用 CPU 把帧 1:1 复制到固定 1440×2560 的缓冲，由系统合成器放大到视图，四周留黑；用测试图核对了颜色、分界、留黑和触摸坐标【实测】。
-别的代码若在虚拟机里看到同样的错位，先怀疑硬件画布。
+**虚拟机的 GPU 有一个错误**：在 silidroid 虚拟机（Android 16）的 GPU 上一次性上传大位图或大纹理时，会从早若干页处取图，
+导致画面错位（先前硬件画布看到早 4096 字节、改为 1440×2560 后早 8192 字节，单次整帧 `glTexImage2D`/`glTexSubImage2D`
+则早 12,288 字节即 3 页，偏右 192 像素、偏下 2 行）。
+`crates/w10m-screen` 现通过 EGL / OpenGL ES 3.0 呈现在固定 1440×2560 的表面上（由系统合成器缩放到视图，避免视图尺寸变化时
+静止画面变糊）：先用 `glTexImage2D(..., NULL)` 分配或幽灵化（orphan）纹理存储，再对整帧和局部更新都按每次 128 行分段调用
+`glTexSubImage2D` 上传（在虚拟机上逐像素准确【实测】），由 `highp` 片段着色器在 GPU 上完成 BGRA→RGBX 通道互换，
+并设 `eglSwapInterval(0)`（由 DWM 经显示时钟控制节拍）。当 EGL/GLES 不可用时，自动回退到 CPU NEON `ANativeWindow_lock`
+复制路径。别的代码若在虚拟机里看到同样的错位，先怀疑大尺寸单次 GPU 上传。
 
-**每帧的开销**（虚拟机，1440×2560，内核每秒报告 60 次变化，release 编译的本机库）【实测】：
+**每帧的开销**（虚拟机，1440×2560，release 编译的本机库）【实测】：
 
 | 做法 | 整幅变化 | 400×300 变化 |
 |---|---|---|
-| 原来：`copyPixels` 到 Bitmap，再用软件画布加颜色矩阵画 | 6.3–8.6 ms | 同左，总是整幅 |
-| 现在：`ANativeWindow_lock` 带脏矩形，NEON 换红蓝，按 `d` 行只复制变化的部分 | 平均 0.7–1.3 ms，最多 3.8 ms | 0.06–0.19 ms |
+| 更早：`copyPixels` 到 Bitmap，再用软件画布加颜色矩阵画 | 6.3–8.6 ms | 同左，总是整幅 |
+| CPU 回退：`ANativeWindow_lock` 带脏矩形，NEON 换红蓝，只复制变化的部分 | 0.7–2.5 ms | 0.06–0.19 ms |
+| 现在：EGL/GLES 3.0，128 行分段 `glTexSubImage2D` 上传 + `highp` 着色器 BGRA→RGBX | 5.2–6.0 ms（虚拟机） | 0.45 ms（虚拟机） |
 
-- 等待空闲缓冲另需 40–50 ms，两种做法相同：这台虚拟机的显示固定为 20 Hz（`dumpsys SurfaceFlinger --latency` 报告周期 50 ms），所以画面最多每秒 20 帧，60 fps 在这里测不出来。来得比显示快的变化合并成一次。
-- 每帧约 1 ms，不需要共享 `AHardwareBuffer`。
+- CPU 路径在测试虚拟机上等待空闲缓冲另需 40–50 ms，因为其显示固定为 20 Hz（`dumpsys SurfaceFlinger --latency` 报告周期 50 ms）。
+  GL 路径使用 `eglSwapInterval(0)`，不在 VSync 阻塞，统计计数的是提交帧而非显示帧。来得比显示快的变化合并成一次。
+- 在真机 GPU（如 Adreno）上，GLES 路径省去 CPU 端的 BGRA→RGBX 复制和 `ANativeWindow_lock` 缓冲等待；虚拟机数据反映的是虚拟化 GPU
+  上传开销，不代表真机表现。
 - 查看：`adb shell setprop log.tag.W10M.frames DEBUG`，日志每 2 秒一行。
 
 应用启动时总是完整开机（`--boot`）；`files/start` 里的程序在开机之外另外启动，供开发用。

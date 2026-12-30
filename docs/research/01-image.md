@@ -86,9 +86,10 @@ The tool cannot read two hives in an old format (`settings.dat`, `BCD-Template`)
   Calculator, Camera, Clock, Notes, Photos), `developer mode: off in the image, switched on by setup.exe for our apps` (written
   only when our apps are on the drive and `setup.exe` contains the name of this value),
   `.bmp .gif .htm .html .jpeg .jpg .png http https .txt .csv`, and at the end `Wi-Fi: off`.
-- Wi-Fi is a separate block too, `wifi.toml` (2026-12-27). It is not in 0.7, and goes into 0.8 together with the function for
-  joining networks: the kernel and `pntwifi.dll` must both have the patch for joining; if one lacks it, the Wi-Fi page asks for a
-  password that has nowhere to go. To bring it in, write `"wifi.toml"` in `includes`; nothing else needs to change:
+- Wi-Fi is a separate block too, `wifi.toml` (2026-12-27). It is not in the image: since 2026-12-29 the app brings `pntwifi.dll`
+  and the kernel switches the services on (10-wifi.md, section 2), so no new image is needed. For an image that has it, the kernel
+  and `pntwifi.dll` must both have the patch for joining; if one lacks it, the Wi-Fi page asks for a password that has nowhere to
+  go. To bring it in, write `"wifi.toml"` in `includes`; nothing else needs to change:
   `start = "package"` lets WlanSvc start as the value in Microsoft's package says, whatever the "disabled" rule in `full.toml`.
   Both have been built [measured]; the last line of `verify` says `Wi-Fi: on`, `off`, or `INCOMPLETE` (only one of WlanSvc and
   pntwifi can start; the kernel then offers no adapter).
