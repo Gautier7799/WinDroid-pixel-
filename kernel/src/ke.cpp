@@ -231,6 +231,14 @@ void alpc_changed(Cell* c) {
     }
 }
 
+void alpc_changed_here() {
+    if (g_slot < 0) return;
+    Slot& me = state().slots[g_slot];
+    me.alpc_news.store(1, std::memory_order_release);
+    me.seq.fetch_add(1);
+    futex(&me.seq, FUTEX_WAKE, 0x7FFFFFFF);
+}
+
 static void ring(Slot& s) {
     s.mail.fetch_add(1);
     if (s.readers.load()) futex(&s.mail, FUTEX_WAKE, 0x7FFFFFFF);

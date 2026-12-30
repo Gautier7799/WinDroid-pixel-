@@ -2039,6 +2039,9 @@ static void check_index() {
 // first one has none left. This gives them the numbers from 0 on.
 // SensorService is one of those. Nobody answered Windows.Devices.Sensors.dll then when it asked how the phone is held, and it went
 // on with a handle that it had never set (docs/research/09-camera.md, section 12).
+// EFS, a service in lsass.exe, is another. Whoever asks whether the lock screen wants a PIN (DeviceLockIsPinRequired), as the
+// Action Center does each time it opens or closes, asks it by RPC, and feclient.dll tried three times, 900 ms in all, in the
+// window manager's own thread.
 static void count_triggers(const std::u16string& service) {
     std::shared_ptr<RegNode> info;
     if (!nt_success(reg_open(u"\\REGISTRY\\MACHINE\\SYSTEM\\CurrentControlSet\\Services\\" + service + u"\\TriggerInfo", false, info))) return;
