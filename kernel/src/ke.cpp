@@ -65,6 +65,7 @@ struct State {
     ShmLock lock{LOCK_KE};
     Slot slots[kMaxProcesses];
     Cell* cells = nullptr;
+    Cell* mutants = nullptr;
     smap<sstring, Cell*> names;
     smap<sstring, std::basic_string<char, std::char_traits<char>, ShmAlloc<char>>> directories;  // with their security
     smap<sstring, sstring> shadows;
@@ -95,6 +96,11 @@ Cell* new_cell(ObjType t) {
     c->next = s.cells;
     if (s.cells) s.cells->prev = c;
     s.cells = c;
+    if (t == ObjType::Mutant) {
+        c->mnext = s.mutants;
+        if (s.mutants) s.mutants->mprev = c;
+        s.mutants = c;
+    }
     return c;
 }
 
@@ -125,6 +131,11 @@ void drop(Cell* c, u64 bits) {
     if (c->prev) c->prev->next = c->next;
     else s.cells = c->next;
     if (c->next) c->next->prev = c->prev;
+    if (c->type == ObjType::Mutant) {
+        if (c->mprev) c->mprev->mnext = c->mnext;
+        else s.mutants = c->mnext;
+        if (c->mnext) c->mnext->mprev = c->mprev;
+    }
     if (c->port) alpc_port_gone(c->port);
     if (c->block) shm_free(c->block);
     if (c->dcomp) dcomp::cell_gone(c);
@@ -422,8 +433,8 @@ void release(Cell* c) {
 void thread_ended(u64 tid) {
     Guard g;
     u64 wake = 0;
-    for (Cell* c = state().cells; c; c = c->next)
-        if (c->type == ObjType::Mutant && c->owner == tid) {
+    for (Cell* c = state().mutants; c; c = c->mnext)
+        if (c->owner == tid) {
             c->owner = 0;
             c->recursion = 0;
             c->abandoned = true;

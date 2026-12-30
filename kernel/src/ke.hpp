@@ -71,6 +71,7 @@ struct Cell {
     u64 owner = 0;  // the thread that has the mutant
     u32 recursion = 0;
     Cell *prev = nullptr, *next = nullptr;
+    Cell *mprev = nullptr, *mnext = nullptr;  // intrusive list of ObjType::Mutant cells only
     sstring name;
     // sections
     u64 size = 0, mem = 0, block = 0;  // mem: where in the session's memory, for one with no file
