@@ -587,7 +587,7 @@ reason = "with memory at its limit and no app left to end, Windows would let the
 [[ours]]
 path = 'Programs\W10M\setup.exe'
 source = 'work/build/w10m-apps/setup.exe'
-sha256 = '6ad2e47b66cc81142f2c74fc56f416199b0723567b806b9283851aaa2fd4d560'
+sha256 = 'e29234f96fb5cc7db6403e7e808feef6deca150b5ea9585505e44536b3bb0977'
 made_by = 'apps/build.py setup'
 reason = "the service W10MApps: docs/research/11-apps.md"
 

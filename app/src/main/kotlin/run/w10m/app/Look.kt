@@ -328,7 +328,7 @@ class Look(private val context: Context, val colors: Colors = Colors.of(context)
 
 /** Windows' switch, with "On" or "Off" beside it. It can be tapped, or its knob pulled over. */
 @SuppressLint("ViewConstructor")
-class Toggle(context: Context, private val look: Look, title: Int, on: Boolean, turned: (Boolean) -> Unit) : CompoundButton(context) {
+class Toggle(context: Context, private val look: Look, title: CharSequence, on: Boolean, turned: (Boolean) -> Unit) : CompoundButton(context) {
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val slop = ViewConfiguration.get(context).scaledTouchSlop
     private var began = 0f
@@ -351,7 +351,7 @@ class Toggle(context: Context, private val look: Look, title: Int, on: Boolean, 
         gravity = Gravity.CENTER_VERTICAL
         minHeight = look.epx(32)
         setPadding(look.epx(WIDE + 12), 0, look.epx(12), 0)
-        contentDescription = context.getString(title)
+        contentDescription = title
         isChecked = on
         setOnCheckedChangeListener { _, yes -> turned(yes) }
     }

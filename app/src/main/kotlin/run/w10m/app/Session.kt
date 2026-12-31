@@ -110,6 +110,9 @@ class Session private constructor(private val context: Context) : Link.Listener 
     private val films = Films()
     val wifi = Wifi(context)
     private val motor = Motor(context)
+    val androidApps = AndroidApps(context, this)
+    /** An Android app was tapped in Windows: its Id there. */
+    var openAndroidApp: (String) -> Unit = {}
     internal val sensors = PhoneSensors(context, main) { link?.sample(it) }
     private var process: Process? = null
     @Volatile private var aotProcess: Process? = null
@@ -478,6 +481,7 @@ class Session private constructor(private val context: Context) : Link.Listener 
         if (busy != settingUp) {
             Log.i(TAG, if (busy) "Windows sets itself up" else "Windows has set itself up")
             settingUp = busy
+            if (!busy) androidApps.soon(5000)
             onState(state)
             watchers.toList().forEach { it(state) }
             SessionService.update(context)
@@ -608,6 +612,7 @@ class Session private constructor(private val context: Context) : Link.Listener 
         bgAotProcess = null
         lastAppInstallStamp = null
         appInstallPendingSince = 0L
+        androidApps.soon(0)
     }
 
     /** Triggers `setup.exe install-queue` inside the running Windows session to process queued app installs. */
@@ -664,6 +669,8 @@ class Session private constructor(private val context: Context) : Link.Listener 
             become(State.Running)
             windows.toStart().forEach { link?.start(it) }
             if (AppInstaller.hasPendingJobs(context)) triggerInstallQueue()
+            // Apps can have come and gone while Windows was off. Not while it still starts its services.
+            androidApps.soon(8000)
         }
     }
 
@@ -676,6 +683,10 @@ class Session private constructor(private val context: Context) : Link.Listener 
     override fun onWifi(line: String) = wifi.take(line)
 
     override fun onMotor(line: String) = motor.take(line)
+
+    override fun onAndroidApp(id: String) {
+        main.post { openAndroidApp(id) }
+    }
 
     override fun onColors(light: Boolean, accent: Int) {
         main.post {

@@ -179,7 +179,7 @@ class FilesActivity : Activity() {
             session.link?.key(0x5B, true)
             session.link?.key(0x5B, false)
         }
-        startActivity(Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT))
+        startActivity(Home.windows(this).addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT))
         atOnce()
         finish()
     }
@@ -316,7 +316,7 @@ class FilesActivity : Activity() {
                 if (Build.VERSION.SDK_INT < 33) Toast.makeText(this@FilesActivity, R.string.copied, Toast.LENGTH_SHORT).show()
             }
         }
-        portalToggle = Toggle(this, look, R.string.portal_title, portal.running) { on ->
+        portalToggle = Toggle(this, look, getString(R.string.portal_title), portal.running) { on ->
             if (portalSyncing) return@Toggle
             if (on) {
                 if (!portal.start()) {

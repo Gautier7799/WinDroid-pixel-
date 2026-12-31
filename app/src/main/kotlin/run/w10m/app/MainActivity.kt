@@ -2,6 +2,7 @@ package run.w10m.app
 
 import android.Manifest
 import android.app.Activity
+import android.app.ActivityManager
 import android.app.Dialog
 import android.content.ActivityNotFoundException
 import android.content.Intent
@@ -53,7 +54,15 @@ class MainActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // Android has a task of its own for the home screen, and would make a second page beside the one in it.
+        if (Home.held(this) && !intent.hasCategory(Intent.CATEGORY_HOME)) {
+            startActivity(Home.windows(this))
+            atOnce()
+            return finish()
+        }
         session = Session.get(this)
+        // The other way round: Windows was opened before it became the home screen, or is it no more.
+        (session.page as? MainActivity)?.takeIf { !it.isFinishing && !it.isDestroyed }?.finish()
         updater = AppUpdater.get(this)
         updater.onAppStart()
 
@@ -112,9 +121,12 @@ class MainActivity : Activity() {
         session.microphone.onAsk = ::askForMicrophone
         session.wifi.onAsk = ::askForNames
         session.wifi.onPanel = ::openNetworks
+        session.openAndroidApp = ::openAndroidApp
         applyDisplayRefreshRate()
         updateFpsHud()
         show(session.state)
+        // The language may have changed, which makes this page anew: then the apps have other names.
+        if (session.state == Session.State.Running) session.androidApps.soon(3000)
 
         // For apps that target 36 Android 16 calls nothing else.
         if (Build.VERSION.SDK_INT >= 33) onBackInvokedDispatcher.registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_DEFAULT, ::back)
@@ -128,7 +140,7 @@ class MainActivity : Activity() {
         look = Look(this)
         root.removeViews(1, root.childCount - 1)
         val seen = ::gear.isInitialized && gear.known
-        panel = Panel(this, look, session, ::pick) { settings(SettingsActivity.LOGS) }
+        panel = Panel(this, look, session, ::pick, { startActivity(Intent(this, AppsActivity::class.java)) }) { settings(SettingsActivity.LOGS) }
         black = View(this).apply { setBackgroundColor(Color.BLACK) }
         guide = Guide(this, look, session.windows.limit, start = { session.start() }, despite = { session.startDespite() })
         menu = look.iconButton(R.drawable.ic_settings, R.string.menu) { settings(null) }
@@ -201,6 +213,24 @@ class MainActivity : Activity() {
     private fun openNetworks(): Boolean {
         if (!resumed || session.state != Session.State.Running || settingsBarred()) return false
         return listOf(Settings.Panel.ACTION_WIFI, Settings.ACTION_WIFI_SETTINGS).any { runCatching { startActivity(Intent(it)) }.isSuccess }
+    }
+
+    /** An Android app comes over Windows, which stays as it is. Only for a tap that somebody has just made here. */
+    private fun openAndroidApp(id: String) {
+        if (!resumed || session.state != Session.State.Running) return
+        if (getSystemService(ActivityManager::class.java).lockTaskModeState != ActivityManager.LOCK_TASK_MODE_NONE) {
+            return Toast.makeText(this, R.string.pinned_no_apps, Toast.LENGTH_LONG).show()
+        }
+        session.androidApps.open(this, id)
+    }
+
+    /** Android's Home leads here if the user wants it so: then it is Windows' key as well. */
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        val link = session.link ?: return
+        if (session.state != Session.State.Running || !intent.hasCategory(Intent.CATEGORY_HOME) || intent.getBooleanExtra(Home.AS_IT_IS, false)) return
+        link.key(0x5B, true) // VK_LWIN
+        link.key(0x5B, false)
     }
 
     override fun onPause() {
@@ -403,6 +433,7 @@ class MainActivity : Activity() {
 
     override fun onDestroy() {
         super.onDestroy()
+        if (!::session.isInitialized) return // there is another page
         updater.onActivityDestroyed(this)
         // Android may end this page only after it has made the next one, as when the app is opened after an update: that one listens then.
         if (session.page === this) {
@@ -416,6 +447,7 @@ class MainActivity : Activity() {
             session.microphone.onAsk = {}
             session.wifi.onAsk = {}
             session.wifi.onPanel = { false }
+            session.openAndroidApp = {}
             session.onNewFrame = { _, _ -> }
         }
         screen.release()

@@ -130,6 +130,7 @@ std::string numbers(char what, std::initializer_list<i32> v) {
 //   o <hwnd> <size> <hex>       an icon, BGRA
 //   h 1                         the shell is there, with its taskbar
 //   n <windows>, p <text>, a 1 (a program records), s <verb> <path>, x <1 to start again>
+//   s A <id>                    an Android app was tapped in Windows: the Id of its entry (nt/android.cpp)
 //   s W look                    somebody looks at the Wi-Fi networks around, so it is time to scan (nt/wifi.cpp)
 //   s W panel                   the user wants another network, or Wi-Fi on or off: that is done in Android's own panel
 // Whatever a program's process says by tell_display() has the "s " before it.

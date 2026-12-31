@@ -381,4 +381,35 @@
     <string name="arch_wow32_value">AOT cache + dynarmic JIT</string>
     <string name="arch_wow32_note_64only">This device is 64-bit only (no native ARM32 ABI). 32-bit Windows apps run via AOT pre-translation with dynarmic JIT fallback.</string>
     <string name="arch_wow32_note_dual">Android reports 32-bit ABI support (%1$s), but Linux ARM64 cannot switch a 64-bit WoW64 process into AArch32 in-process, so 32-bit Windows apps still use AOT pre-translation with dynarmic JIT fallback.</string>
+
+    <!-- Android apps in Windows' list -->
+    <string name="android_apps">Android apps</string>
+    <string name="android_apps_hint">In Windows\' app list, and opened from there</string>
+    <string name="android_apps_in_windows">In Windows</string>
+    <string name="android_apps_on">Show Android apps in Windows</string>
+    <string name="android_apps_on_about">They are in Windows\' app list and can be pinned to Start. A tap opens the app itself, in Android; Android\'s Back or Home leads away from it.</string>
+    <string name="android_apps_working">Windows is taking over the Android apps…</string>
+    <string name="android_apps_later">Windows takes over the Android apps when it runs.</string>
+    <string name="android_apps_fresh">The chosen apps are in Windows\' app list.</string>
+    <string name="android_apps_refused">Windows did not take the Android apps (%1$s).</string>
+    <string name="android_apps_not_allowed">Windows\' developer mode is off, and these apps need it. Turn it on in Windows under Settings, Update &amp; security, For developers, then try again.</string>
+    <string name="android_apps_too_many">Windows allows no more apps of this kind. Uninstall one in Windows that you have installed yourself, then try again.</string>
+    <string name="android_apps_some">%1$d of %2$d apps are in Windows\' app list. Windows allows no more of this kind. For the others, uninstall one in Windows that you have installed yourself, then try again.</string>
+    <string name="android_apps_back">Restored. To hide an Android app, choose the apps in WinDroid\'s settings.</string>
+    <string name="android_apps_look">Icons</string>
+    <string name="android_apps_colours">Each app in its own colour</string>
+    <string name="android_apps_colours_about">Otherwise the signs stand on Windows\' accent colour, like those of its own apps</string>
+    <string name="android_apps_choose">Choose apps</string>
+    <string name="android_apps_new">Add new apps</string>
+    <string name="android_apps_new_about">What you install in Android later appears in Windows too</string>
+    <string name="android_apps_find">Find an app</string>
+    <string name="android_apps_count">%1$d of %2$d are shown</string>
+    <string name="android_apps_all">All</string>
+    <string name="android_apps_none">None</string>
+    <string name="android_apps_open">Open an Android app</string>
+    <string name="android_app_gone">This app cannot be opened. It may no longer be installed in Android.</string>
+    <string name="android_home">Home screen</string>
+    <string name="android_home_on">Windows as the home screen</string>
+    <string name="android_home_about">Android\'s Home button leads to Windows\' Start. Android asks once more. Windows then starts with the phone\'s first unlock and needs memory all the time.</string>
+    <string name="pinned_no_apps">Unpin WinDroid first: Android opens no other app while it is pinned.</string>
 </resources>

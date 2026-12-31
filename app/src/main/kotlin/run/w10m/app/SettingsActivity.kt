@@ -41,6 +41,7 @@ import android.widget.TextView
 import android.widget.Toast
 import android.window.OnBackInvokedDispatcher
 import java.io.File
+import kotlin.concurrent.thread
 import kotlin.math.abs
 
 /**
@@ -50,7 +51,7 @@ import kotlin.math.abs
  */
 class SettingsActivity : Activity() {
     private enum class Page(val title: Int) {
-        LIST(R.string.settings_title), SYSTEM(R.string.settings_system), FILES(R.string.settings_section_transfer),
+        LIST(R.string.settings_title), SYSTEM(R.string.settings_system), APPS(R.string.android_apps), FILES(R.string.settings_section_transfer),
         IMAGE(R.string.settings_section_image), UPDATE(R.string.settings_section_update), LOGS(R.string.settings_view_logs),
         FOUND(R.string.settings_found)
     }
@@ -103,6 +104,17 @@ class SettingsActivity : Activity() {
     private lateinit var aotSummary: TextView
     private lateinit var aotButton: Button
 
+    // Android apps
+    private lateinit var appsBusy: Bar
+    private lateinit var appsState: TextView
+    private lateinit var appsAgain: Button
+    private lateinit var appsHow: View
+    private lateinit var appsHome: Toggle
+    private lateinit var appsCount: TextView
+    private lateinit var appRows: AppRows
+    private val appToggles = HashMap<String, Toggle>()
+    private var apps = emptyList<AndroidApps.PhoneApp>()
+
     // Files & Windows Apps
     private lateinit var portalToggle: Toggle
     private lateinit var portalStatus: TextView
@@ -131,6 +143,7 @@ class SettingsActivity : Activity() {
     private lateinit var logText: TextView
 
     private val onUpdate: (AppUpdater.State) -> Unit = { if (!isDestroyed) showUpdate(it) }
+    private val onApps: (AndroidApps.State) -> Unit = { if (!isDestroyed) showAppsState(it) }
     private val onSession: (Session.State) -> Unit = { if (!isDestroyed) showWindows() }
     private val refreshLog = object : Runnable {
         override fun run() {
@@ -158,7 +171,7 @@ class SettingsActivity : Activity() {
         window.setBackgroundDrawable(ColorDrawable(Color.BLACK))
 
         pages = mapOf(
-            Page.LIST to listPage(), Page.SYSTEM to systemPage(), Page.FILES to filesPage(),
+            Page.LIST to listPage(), Page.SYSTEM to systemPage(), Page.APPS to appsPage(), Page.FILES to filesPage(),
             Page.IMAGE to imagePage(), Page.UPDATE to updatePage(), Page.LOGS to logsPage(), Page.FOUND to foundPage(),
         )
         val frame = FrameLayout(this).apply { pages.values.forEach {
@@ -205,6 +218,8 @@ class SettingsActivity : Activity() {
         updater.onActivityResumed(this)
         updater.addListener(onUpdate)
         session.watch(onSession)
+        session.androidApps.watch(onApps)
+        if (page == Page.APPS) loadApps()
         showPortalState()
         val connectivity = getSystemService(ConnectivityManager::class.java)
         val callback = DefaultNetwork { showNetwork() }
@@ -220,6 +235,7 @@ class SettingsActivity : Activity() {
         network?.let { getSystemService(ConnectivityManager::class.java).unregisterNetworkCallback(it) }
         network = null
         session.unwatch(onSession)
+        session.androidApps.unwatch(onApps)
         updater.removeListener(onUpdate)
         updater.settingsInFront = false
         updater.onActivityPaused(this)
@@ -260,6 +276,7 @@ class SettingsActivity : Activity() {
 
     private fun opened() {
         if (page == Page.SYSTEM) showPinning()
+        if (page == Page.APPS) loadApps()
         main.removeCallbacks(refreshLog)
         if (page == Page.LOGS) {
             chooseLog()
@@ -276,7 +293,7 @@ class SettingsActivity : Activity() {
             session.link?.key(0x5B, true) // VK_LWIN
             session.link?.key(0x5B, false)
         }
-        startActivity(Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT))
+        startActivity(Home.windows(this).addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT))
         atOnce()
         finish()
     }
@@ -324,7 +341,7 @@ class SettingsActivity : Activity() {
             importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO // the switch says it
             know(what, this, about)
         }, look.full(12))
-        addView(Toggle(context, look, what, on, turned), look.own(2))
+        addView(Toggle(context, look, getString(what), on, turned), look.own(2))
         addView(look.text(13f, look.soft).apply { setText(about) }, look.full(4))
     }
 
@@ -334,7 +351,7 @@ class SettingsActivity : Activity() {
         setBackgroundColor(look.chrome)
         isClickable = true
         addView(header(Page.LIST))
-        find = FindBox(context, look, ::suggest) { go(Page.FOUND, it) }
+        find = FindBox(context, look, R.string.settings_find, ::suggest) { go(Page.FOUND, it) }
         addView(find, look.full(8).apply {
             marginStart = epx(12)
             marginEnd = epx(12)
@@ -377,7 +394,7 @@ class SettingsActivity : Activity() {
             setBackgroundColor(look.chrome)
             resultsTitle = header(Page.FOUND)
             addView(resultsTitle)
-            findAgain = FindBox(context, look, ::showFound, ::showFound)
+            findAgain = FindBox(context, look, R.string.settings_find, ::showFound, ::showFound)
             addView(findAgain, look.full(8).apply {
                 marginStart = epx(12)
                 marginEnd = epx(12)
@@ -655,6 +672,135 @@ class SettingsActivity : Activity() {
         Toast.makeText(this, R.string.network_unavailable, Toast.LENGTH_LONG).show()
     }
 
+    // ── Android apps ────────────────────────────────────────────────────────
+
+    private fun appsPage(): View {
+        val all = session.androidApps
+        appsBusy = Bar(this, look)
+        appsState = look.text(13f, look.soft)
+        appsAgain = look.button(R.string.retry) { all.sync() }
+        appsCount = look.text(13f, look.soft)
+        appRows = AppRows(this, look) { app ->
+            val toggle = Toggle(context, look, app.name, all.has(app)) { yes ->
+                if (yes != all.has(app)) all.choose(listOf(app), yes)
+                showAppsCount()
+            }
+            appToggles[app.key] = toggle
+            toggle.minimumWidth = epx(88) // so they stand below each other, whether on or off
+            addView(toggle, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT))
+            setOnClickListener { toggle.toggle() }
+        }
+        return page(Page.APPS, appsBusy) {
+            heading(R.string.android_apps_in_windows, first = true)
+            toggle(R.string.android_apps_on, R.string.android_apps_on_about, all.on) { yes ->
+                all.on = yes
+                showAppsState(all.state)
+                if (yes) loadApps()
+            }
+            addView(appsState, look.full(12))
+            addView(appsAgain, look.own(10))
+            heading(R.string.android_home)
+            addView(look.text().apply {
+                setText(R.string.android_home_on)
+                importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+                know(R.string.android_home_on, this, R.string.android_home_about)
+            }, look.full(12))
+            appsHome = Toggle(context, look, getString(R.string.android_home_on), Home.held(context), ::askHome)
+            addView(appsHome, look.own(2))
+            addView(look.text(13f, look.soft).apply { setText(R.string.android_home_about) }, look.full(4))
+            appsHow = look.column().apply {
+                heading(R.string.android_apps_look)
+                toggle(R.string.android_apps_colours, R.string.android_apps_colours_about, all.ownColours) { if (it != all.ownColours) all.ownColours = it }
+                heading(R.string.android_apps_choose)
+                toggle(R.string.android_apps_new, R.string.android_apps_new_about, all.addNew) { all.addNew = it }
+                lateinit var find: FindBox
+                find = FindBox(context, look, R.string.android_apps_find, {
+                    appRows.words = it
+                    showAppsCount()
+                    // What is found has to be in sight, above the keyboard too; a short list alone would leave the page where it is.
+                    appRows.minimumHeight = if (it.isEmpty()) 0 else pages.getValue(Page.APPS).height
+                    if (it.isNotEmpty()) scrollTo(find)
+                }, {})
+                addView(find, look.full(20))
+                addView(look.row().apply {
+                    addView(appsCount, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
+                    addView(look.link(R.string.android_apps_all) { chooseShown(true) }, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT))
+                    addView(look.link(R.string.android_apps_none) { chooseShown(false) }, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { marginStart = epx(20) })
+                }, look.full(8))
+                addView(appRows, look.full(4))
+            }
+            addView(appsHow)
+        }
+    }
+
+    /** All that are in the list below: with something in the box above it those that were found. */
+    private fun chooseShown(yes: Boolean) {
+        val some = appRows.shown
+        session.androidApps.choose(some, yes)
+        some.forEach { appToggles[it.key]?.isChecked = yes }
+        showAppsCount()
+    }
+
+    /** Reading their names takes a second when there are many. */
+    private fun loadApps() {
+        val home = Home.held(this)
+        if (appsHome.isChecked != home) appsHome.isChecked = home // it can be changed in Android's settings too
+        thread {
+            val now = session.androidApps.phoneApps()
+            main.post { if (!isDestroyed) showApps(now) }
+        }
+    }
+
+    private fun showApps(now: List<AndroidApps.PhoneApp>) {
+        // Again only when there are others, or the place in the list would be lost.
+        if (now.map { it.key + it.name } != apps.map { it.key + it.name }) {
+            apps = now
+            appToggles.clear()
+            appRows.show(now)
+        }
+        showAppsCount()
+    }
+
+    private fun showAppsCount() {
+        val shown = appRows.shown
+        appsCount.text = getString(R.string.android_apps_count, shown.count(session.androidApps::has), shown.size)
+    }
+
+    private fun showAppsState(s: AndroidApps.State) {
+        val on = session.androidApps.on
+        appsHow.showIf(on)
+        appsBusy.showIf(s is AndroidApps.State.Working)
+        appsBusy.done = (s as? AndroidApps.State.Working)?.done
+        appsAgain.showIf(s is AndroidApps.State.Failed)
+        val says = when (s) {
+            is AndroidApps.State.Working -> getString(R.string.android_apps_working)
+            is AndroidApps.State.Failed -> s.why
+            AndroidApps.State.Later -> getString(R.string.android_apps_later)
+            AndroidApps.State.Fresh -> if (on) getString(R.string.android_apps_fresh) else ""
+        }
+        appsState.text = says
+        appsState.showIf(says.isNotEmpty())
+        tell(Page.APPS, if (on || s !is AndroidApps.State.Fresh) says else getString(R.string.android_apps_hint), news = s is AndroidApps.State.Failed)
+    }
+
+    /** Android asks as well. Only if the user says yes there too is it so. */
+    private fun askHome(yes: Boolean) {
+        if (yes == Home.held(this)) return
+        Home.offer(this, yes)
+        if (!yes) return
+        try {
+            startActivityForResult(Home.question(this) ?: Intent(Settings.ACTION_HOME_SETTINGS), HOME)
+        } catch (_: ActivityNotFoundException) {
+            homeAnswered()
+        }
+    }
+
+    private fun homeAnswered() {
+        val held = Home.held(this)
+        if (!held) Home.offer(this, false)
+        appsHome.isChecked = held
+    }
+
     private fun filesPage(): View {
         val portal = WebPortal.get(this)
         portalStatus = look.text(13f, look.soft).apply {
@@ -666,7 +812,7 @@ class SettingsActivity : Activity() {
                 }
             }
         }
-        portalToggle = Toggle(this, look, R.string.portal_title, portal.running) { on ->
+        portalToggle = Toggle(this, look, getString(R.string.portal_title), portal.running) { on ->
             if (portalSyncing) return@Toggle
             if (on) {
                 if (!portal.start()) {
@@ -1067,6 +1213,7 @@ class SettingsActivity : Activity() {
 
     override fun onActivityResult(code: Int, result: Int, data: Intent?) {
         super.onActivityResult(code, result, data)
+        if (code == HOME) return homeAnswered()
         val pack = (if (code == PACK) data?.data else null) ?: return
         session.check(pack, wrong = { why ->
             if (!isFinishing && !isDestroyed) Ask(this, getString(R.string.pick), why, no = null).show()
@@ -1220,7 +1367,7 @@ class SettingsActivity : Activity() {
 
         /** The pages of the list, and their pictures. */
         private val ICONS = linkedMapOf(
-            Page.SYSTEM to R.drawable.ic_system, Page.FILES to R.drawable.ic_files, Page.IMAGE to R.drawable.ic_image,
+            Page.SYSTEM to R.drawable.ic_system, Page.APPS to R.drawable.ic_apps, Page.FILES to R.drawable.ic_files, Page.IMAGE to R.drawable.ic_image,
             Page.UPDATE to R.drawable.ic_update, Page.LOGS to R.drawable.ic_log,
         )
 
@@ -1230,8 +1377,9 @@ class SettingsActivity : Activity() {
         /** So many lines of what is new are shown at first. */
         private const val NOTES = 5
 
-        /** The number of the question for a file. */
+        /** The numbers of the questions for a file, and whether Windows is to be the home screen. */
         private const val PACK = 1
+        private const val HOME = 2
     }
 }
 

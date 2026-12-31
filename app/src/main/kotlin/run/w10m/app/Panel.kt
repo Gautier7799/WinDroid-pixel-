@@ -18,7 +18,7 @@ import android.widget.TextView
  * phone starts: its sign in the middle, the running dots or a line of progress below, and what there is to decide at the foot.
  */
 @SuppressLint("ViewConstructor")
-class Panel(private val activity: Activity, private val look: Look, private val session: Session, private val import: () -> Unit, private val logs: () -> Unit) : ScrollView(activity) {
+class Panel(private val activity: Activity, private val look: Look, private val session: Session, private val import: () -> Unit, private val apps: () -> Unit, private val logs: () -> Unit) : ScrollView(activity) {
     private var skipDialog: Ask? = null
     private val above = View(activity)
     private val logo = look.icon(R.drawable.ic_tiles, look.colors.accent)
@@ -62,6 +62,9 @@ class Panel(private val activity: Activity, private val look: Look, private val 
     private val second = look.button()
     private val third = look.link(R.string.skip_update) {}
 
+    /** Whoever has Windows for a home screen, or its list for that of Android's apps, would have no way to them. */
+    private val fourth = look.link(R.string.android_apps_open) { apps() }
+
     private fun TextView.centred() = apply {
         gravity = Gravity.CENTER
         breakStrategy = LineBreaker.BREAK_STRATEGY_BALANCED
@@ -97,6 +100,7 @@ class Panel(private val activity: Activity, private val look: Look, private val 
             addView(View(activity), LinearLayout.LayoutParams(1, look.epx(24), 1f))
             addView(look.pair(first, second), look.full(0))
             addView(third, look.own(8))
+            addView(fourth, look.own(8))
         }
         addView(body)
         setOnApplyWindowInsetsListener { _, insets ->
@@ -158,6 +162,7 @@ class Panel(private val activity: Activity, private val look: Look, private val 
         button(first, null)
         button(second, null)
         button(third, null)
+        fourth.visibility = if (s != Session.State.Running && (session.androidApps.on || Home.held(c))) VISIBLE else GONE
         when (s) {
             is Session.State.Unpacking -> {
                 write(title, c.getString(s.work.title))

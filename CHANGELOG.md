@@ -2,6 +2,14 @@
 
 Versions before 0.7.3 were never published; they are listed so that the numbers make sense.
 
+## Next
+
+- **Android's apps in Windows** (Settings > Android apps; off at first): the phone's apps are in Windows' list of apps and can be pinned to Start, with
+  icons in Windows' style, or in the colour of their own. You choose which ones. A tap opens the app itself, in Android. New ones are added by
+  themselves, and what is uninstalled disappears.
+- **Windows as the phone's home screen** (same page; off at first): Android's Home button leads to Start. While Windows is off, a plain list opens
+  the Android apps.
+
 ## 0.8.0
 
 - **The gear for the settings is in Windows' bar now, right of the search key**: it shows itself for 5 seconds at the start. Later, tap its

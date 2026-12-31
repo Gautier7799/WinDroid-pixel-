@@ -523,7 +523,7 @@ static const char16_t kSideloadQueue[] = u"C:\\Data\\Programs\\W10MSideload\\Que
 static const char16_t kSideloadStatus[] = u"C:\\Data\\Programs\\W10MSideload\\Status";
 
 struct InstallJob {
-    Text id, mode, file, loose, deps, loose_deps, cert, pkg_name, pkg_publisher, product_id;
+    Text id, mode, file, loose, deps, loose_deps, cert, pkg_name, pkg_publisher, product_id, anew;
 };
 static Text sanitize_line(const Text& s) {
     Letters l; l.reserve(s.size());
@@ -560,6 +560,7 @@ static bool read_job(const Text& path, InstallJob& j) {
         else if (k == u"loose") j.loose = v;
         else if (k == u"deps") j.deps = v;
         else if (k == u"loose_deps") j.loose_deps = v;
+        else if (k == u"anew") j.anew = v;
         else if (k == u"cert") j.cert = v;
         else if (k == u"pkg_name") j.pkg_name = v;
         else if (k == u"pkg_publisher") j.pkg_publisher = v;
@@ -687,7 +688,27 @@ static void remove_existing_package(IPackageManager* manager, const Text& pkg_na
 static bool is_conflict_hr(HRESULT hr) {
     return hr == (HRESULT)0x80073D06 || hr == (HRESULT)0x80073CFB || hr == (HRESULT)0x80073CFF || hr == (HRESULT)0x80073CF6;
 }
-static u32 install_user_job(const Text& job_path) {  // returns 0=ok, 1=failed, 2=xap_needs_csp
+// mode=android: the packages by which Windows lists the phone's Android apps (docs/research/12-android-apps.md). WinDroid writes them, and
+// they stay in their folders. `loose` are the folders to register, `pkg_name` the packages that are to go; one after the other, so that the
+// status can say what became of each: "message=<folder or name>:<result>|...". With `anew` Start is started again after it: it goes on
+// showing some of the old names and colours when many change at once.
+static u32 list_android_apps(IPackageManager* manager, const InstallJob& j) {  // returns 0=ok, 1=failed, 3=Start is to be started again
+    List<Text> folders, gone; split_pipe(j.loose, folders); split_pipe(j.pkg_name, gone);
+    Letters said; HRESULT bad = 0;
+    for (const Text& name : gone) {
+        write_job_status(j.id, u"running", u"removing", bad, u"android", text_of(said));
+        remove_existing_package(manager, name, kPublisher);
+        said << name << u":" << hex(0) << u"|";
+    }
+    for (const Text& folder : folders) {
+        write_job_status(j.id, u"running", u"registering", bad, u"android", text_of(said));
+        HRESULT hr = do_register(manager, folder, DeploymentOptions::DevelopmentMode); if (hr < 0) bad = hr;
+        said << folder << u":" << hex((u32)hr) << u"|";
+    }
+    write_job_status(j.id, bad < 0 ? u"error" : u"done", u"done", bad, u"android", text_of(said));
+    return gone.n || j.anew.size() ? 3 : bad < 0 ? 1 : 0;
+}
+static u32 install_user_job(const Text& job_path) {  // returns 0=ok, 1=failed, 2=xap_needs_csp, 3=see list_android_apps()
     InstallJob j;
     if (!read_job(job_path, j)) return 1;
     auto manager = create<IPackageManager>(u"Windows.Management.Deployment.PackageManager");
@@ -695,6 +716,7 @@ static u32 install_user_job(const Text& job_path) {  // returns 0=ok, 1=failed, 
         write_job_status(j.id, u"error", u"init", E_FAIL, u"none", u"Could not create PackageManager");
         return 1;
     }
+    if (j.mode == u"android") return list_android_apps(manager, j);
     const DeploymentOptions kForce = DeploymentOptions::ForceApplicationShutdown;
     const DeploymentOptions kDevForce = (DeploymentOptions)((u32)DeploymentOptions::DevelopmentMode | (u32)DeploymentOptions::ForceApplicationShutdown);
     // 1. Install any declared dependency packages first.
@@ -796,12 +818,15 @@ static void process_install_queue(HANDLE token, void* environment) {
         } while (FindNextFileW(h, &f));
         FindClose(h);
     }
-    if (jobs.n) ensure_sideload_unlocked();
     bool any_installed = false;
     for (const Text& job_path : jobs) {
         InstallJob j;
         if (!read_job(job_path, j)) { DeleteFileW(job_path.data()); continue; }
         log(Text(u"sideload job ") + j.id + u" mode=" + j.mode);
+        const bool android = j.mode == u"android";
+        // The user asks for what the installer does. The Android apps WinDroid lists by itself, whenever one of them changes: who has
+        // switched developer mode off keeps it off, and is told why they stay as they are (80073cff).
+        if (!android) ensure_sideload_unlocked(); else if (number(u"AppsComplete")) developer_mode();
         // Install certificate as SYSTEM if this is a cert job or carries a sidecar cert.
         if (j.cert.size() && exists(j.cert)) {
             write_job_status(j.id, u"running", u"installing_cert", 0, u"cert", u"Installing certificate to Trusted Root");
@@ -839,7 +864,7 @@ static void process_install_queue(HANDLE token, void* environment) {
                 write_job_status(j.id, u"error", u"installing_xap", xhr, u"xap_csp", xerr);
             }
         }
-        if (code == 0) any_installed = true;
+        if (android ? code == 3 : code == 0) any_installed = true;  // new Android apps are listed without it
         DeleteFileW(job_path.data());
     }
     if (any_installed) close_tiles();

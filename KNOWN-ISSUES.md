@@ -36,13 +36,18 @@ State of 0.8.0. "Tested" means virtual machines with Android 12 and 16 unless a 
   ordinary apps, not ones that try to get around it.
 - **The GPU draws Start, and apps, only if you turn it on** (Settings → System). Of phones only a Pixel 10 (PowerVR) was tested with it; if
   something looks wrong on yours, turn *Draw apps and DWM with the GPU* off and please report it.
+- **Android's apps in Windows, and Windows as the home screen**, have been tested in a virtual machine only, not on a phone. Windows keeps the apps in
+  groups of about 24: uninstalling one *in Windows* removes its group for a few seconds, until WinDroid brings it back (choose the apps in WinDroid's
+  settings instead), and "Recently added" shows a whole group when one of it has changed. Windows allows about 20 packages of developers in all; if you
+  have installed many yourself, some Android apps may not fit, and the settings say so. An app that is not running shows its plain background until it
+  has drawn, 0.1 to 0.5 s in the test. Notifications, badges and work profiles are not in Windows.
 - **ARM32 programs** start slower than ARM64 ones (3.9 s against 1.1 s for the same small app) and take about three times the memory.
 - **Vibration** has been tested in virtual machines, which have no motor: how strong it feels, and whether 35 ms is right for the navigation
   bar, only phones can show. A first version, with which everything vibrated for 35 ms, ran on a Nubia NX769J.
 - **A setup that was cut off** is put back or completed at the next start. Afterwards two or three old link types
   (such as `ms-cortana:`) can be missing.
 - Our own apps need Windows' **developer mode**, which WinDroid turns on once, after Windows' own apps are installed. If you turn it
-  off in Settings, they do not open until it is on again.
+  off in Settings, they do not open until it is on again. Android apps that are listed go on opening, but new ones are not added.
 - Settings → System → About → More info shows meaningless characters for MEID and IMEI: there is no modem to ask.
 - File Explorer lists the marks of downloaded or shared files (`….jpg:Zone.Identifier`) as files of their own.
 - Browser+ and native Microsoft Edge (EdgeHTML 15 / 15254) are as old as this Windows: modern web sites using newer JS/CSS features may render imperfectly or show grey squares for small icons.

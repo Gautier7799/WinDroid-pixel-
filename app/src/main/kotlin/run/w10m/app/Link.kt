@@ -42,6 +42,9 @@ class Link(private val name: String, private var width: Int, private var height:
         /** What Windows wants of the phone's Wi-Fi; see [Wifi.take]. */
         fun onWifi(line: String)
 
+        /** An Android app was tapped in Windows; see [AndroidApps.open]. */
+        fun onAndroidApp(id: String)
+
         /** Windows wants the phone to vibrate, or to stop; see [Motor.take]. */
         fun onMotor(line: String)
 
@@ -247,6 +250,7 @@ class Link(private val name: String, private var width: Int, private var height:
             }
             line.startsWith("x ") -> listener.onEnded(line != "x 0")
             line.startsWith("s W ") -> listener.onWifi(line.substring(2))
+            line.startsWith("s A ") -> listener.onAndroidApp(line.substring(4))
             line.startsWith("M ") -> listener.onSensors(this, line.drop(2))
             line.startsWith("t ") -> line.split(" ").let { listener.onColors(it[1] == "1", it[2].toInt() or (0xFF shl 24)) }
             line.startsWith("V ") -> listener.onMotor(line)

@@ -808,7 +808,7 @@ class InstallActivity : Activity() {
             session.link?.key(0x5B, false)
         }
         startActivity(
-            Intent(this, MainActivity::class.java)
+            Home.windows(this)
                 .addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT),
         )
         finish()
