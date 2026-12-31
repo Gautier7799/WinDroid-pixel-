@@ -14,7 +14,8 @@ name: APK
 
 on:
   push:
-    branches: [main]
+    # main publishes; a work/* branch builds so its APK can be tried on a phone before it reaches main.
+    branches: [main, 'work/**']
     tags: ['v*']
     paths-ignore: ['**/*.md', 'docs/**', 'assets/**', '.github/ISSUE_TEMPLATE/**']
   pull_request:
@@ -55,7 +56,8 @@ jobs:
   build:
     needs: detect-image
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    # The kernel and a release build need about 25 minutes on a fast runner; keep headroom for a slow one.
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v7
         with:
@@ -67,10 +69,55 @@ jobs:
 
       - name: Tools
         run: |
-          sudo apt-get update -q && sudo apt-get install -yq ninja-build jq
-          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;$NDK_VERSION" "platforms;android-36" "build-tools;36.0.0" > /dev/null
-          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/$NDK_VERSION" >> "$GITHUB_ENV"
-          rustup toolchain install stable --profile minimal && rustup default stable && rustup target add aarch64-linux-android
+          set -euo pipefail
+          sudo apt-get update -q && sudo apt-get install -yq ninja-build jq unzip cmake
+          # GitHub's images carry rustup; a runner that does not gets it here, guarded so GitHub's own runs pay nothing.
+          if ! command -v rustup > /dev/null; then
+            curl -fsSL https://static.rust-lang.org/rustup/dist/x86_64-unknown-linux-gnu/rustup-init -o "$RUNNER_TEMP/rustup-init"
+            chmod +x "$RUNNER_TEMP/rustup-init"
+            "$RUNNER_TEMP/rustup-init" -y --profile minimal --default-toolchain stable
+            echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+          fi
+          export PATH="$HOME/.cargo/bin:$PATH"
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+          rustup target add aarch64-linux-android
+
+      # GitHub's images ship the SDK, but a runner that does not (or one whose SDK lacks this NDK) would fail further on
+      # with a bare "No such file or directory", so the SDK is put where the build expects it either way.
+      - name: Android SDK
+        run: |
+          set -euo pipefail
+          SDK="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
+          if [ ! -x "$SDK/cmdline-tools/latest/bin/sdkmanager" ]; then
+            mkdir -p "$SDK/cmdline-tools"
+            curl -fsSL https://dl.google.com/android/repository/commandlinetools-linux-13114758_latest.zip -o "$RUNNER_TEMP/cmdline-tools.zip"
+            unzip -q "$RUNNER_TEMP/cmdline-tools.zip" -d "$SDK/cmdline-tools"
+            mv "$SDK/cmdline-tools/cmdline-tools" "$SDK/cmdline-tools/latest"
+          fi
+          # The licences come first, through yes, whose SIGPIPE must not fail the step: hence no pipefail for that line.
+          set +o pipefail
+          yes | "$SDK/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$SDK" --licenses > /dev/null
+          set -o pipefail
+          "$SDK/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$SDK" "platform-tools" "ndk;$NDK_VERSION" \
+            "platforms;android-36" "build-tools;36.0.0" > /dev/null
+          {
+            echo "ANDROID_HOME=$SDK"
+            echo "ANDROID_SDK_ROOT=$SDK"
+            echo "ANDROID_NDK_HOME=$SDK/ndk/$NDK_VERSION"
+          } >> "$GITHUB_ENV"
+          ls "$SDK/ndk/$NDK_VERSION" > /dev/null
+
+      # Printed so that a failure can be told from an environment that differs from what the build expects.
+      - name: Runner
+        run: |
+          set -x
+          uname -srm; nproc; df -h / | tail -n1
+          java -version 2>&1 | head -n1
+          cmake --version | head -n1; ninja --version
+          rustc --version; cargo --version
+          ls "$ANDROID_HOME/platforms" "$ANDROID_HOME/build-tools" "$ANDROID_NDK_HOME"
+          git --version; git rev-parse --short HEAD
 
       - uses: actions/cache@v6
         with:
