@@ -713,144 +713,24 @@ NTSTATUS ril_write(Call& c, const std::shared_ptr<File>& f, u64 buf, u32 len) {
             }
             break;
         }
-        case 49: {  // RIL_Dial(dwExecutor=p0, RILADDRESS @ +4) -> u32 dwCallID (CellularAPI.dll 0x180057f54)
-            const u32 exec = p0 < kMaxSims ? p0 : 0u;
-            RilAddress addr{};
-            addr.cbSize = sizeof(addr);
-            addr.dwParams = 0x07u;
-            addr.dwType = 1u;
-            addr.dwNumPlan = 1u;
-            if (plen >= 4 + sizeof(RilAddress)) {
-                std::memcpy(&addr, gp<u8>(buf) + sizeof(RilReqHeader) + 4, sizeof(RilAddress));
-                addr.cbSize = sizeof(addr);
-                addr.wszAddress[std::size(addr.wszAddress) - 1] = 0;
-            }
-            u32 call_id = 0, gen = 0;
-            {
-                std::lock_guard lk(st.mu);
-                call_id = st.sim_call_id + 1;
-                if (call_id == 0 || call_id == 0xFFFFFFFFu) call_id = 1u;
-                st.sim_call_active = true;
-                st.sim_call_id = call_id;
-                st.sim_call_exec = exec;
-                st.sim_call_status = 2u;  // RIL_CPISTAT_NEW_OUTGOING
-                st.sim_call_addr = addr;
-                gen = ++st.sim_call_gen;
-            }
-            PN_INFO("[ril] simulated dial exec=%u call_id=%u digits=%zu", exec, call_id, addr_digit_len(addr));
-            push_reply(st, 1, req.cmd_id, req.context, &call_id, sizeof(call_id));
-            {
-                RilCallInfoV2 ci{};
-                build_call_info(exec, call_id, 2u, 2u, addr, ci);
-                std::lock_guard lk(st.mu);
-                push_notify_locked(st, kNotifyCallProgressInfo, &ci, sizeof(ci));
-            }
-            // Transition simulated call to CONNECTED after 1.5s unless hung up first.
-            std::thread([w = std::weak_ptr<File>(f), gen, exec, call_id] {
-                ::usleep(1'500'000);
-                auto file = w.lock();
-                if (!file) return;
-                auto& s = *std::static_pointer_cast<RilState>(file->state);
-                {
-                    std::lock_guard lk(s.mu);
-                    if (!s.sim_call_active || s.sim_call_gen != gen) return;
-                    s.sim_call_status = 4u;  // RIL_CPISTAT_CONNECTED
-                    RilCallInfoV2 ci{};
-                    build_call_info(exec, call_id, 2u, 4u, s.sim_call_addr, ci);
-                    push_notify_locked(s, kNotifyCallProgressInfo, &ci, sizeof(ci));
-                    PN_INFO("[ril] simulated call connected exec=%u call_id=%u", exec, call_id);
-                }
-                retry_io();
-            }).detach();
-            break;
-        }
-        case 50: {  // RIL_ManageCalls(dwExecutor=p0, dwCommand=p1, dwID=p2)
-            // Verified live on FY240621054C: End call sends cmd=3 (dwID=1), Hold sends cmd=4 (dwID=0xffffffff).
-            const u32 cmd = p1;
-            const u32 target_id = p2;
-            push_reply(st, 1, req.cmd_id, req.context);
-            std::lock_guard lk(st.mu);
-            if (!st.sim_call_active) break;
-            const bool match = (target_id == 0xFFFFFFFFu || target_id == 0u || target_id == st.sim_call_id);
-            if (cmd == 2u || cmd == 3u || cmd == 8u || cmd == 9u) {  // RELEASE*
-                if (cmd != 3u || match) {
-                    st.sim_call_active = false;
-                    st.sim_call_status = 5u;  // RIL_CPISTAT_DISCONNECTED (verified 0x180021740)
-                    ++st.sim_call_gen;
-                    RilCallInfoV2 ci{};
-                    build_call_info(st.sim_call_exec, st.sim_call_id, 2u, 5u, st.sim_call_addr, ci);
-                    push_notify_locked(st, kNotifyCallProgressInfo, &ci, sizeof(ci));
-                    PN_INFO("[ril] simulated call disconnected cmd=%u call_id=%u", cmd, st.sim_call_id);
-                }
-            } else if (cmd == 4u) {  // HOLDACTIVE_ACCEPTHELD -> toggle hold/connected
-                st.sim_call_status = (st.sim_call_status == 6u) ? 4u : 6u;
-                RilCallInfoV2 ci{};
-                build_call_info(st.sim_call_exec, st.sim_call_id, 2u, st.sim_call_status, st.sim_call_addr, ci);
-                push_notify_locked(st, kNotifyCallProgressInfo, &ci, sizeof(ci));
-                PN_INFO("[ril] simulated call hold toggle cmd=%u status=%u call_id=%u", cmd, st.sim_call_status, st.sim_call_id);
-            } else if (cmd == 10u || cmd == 11u) {  // ACCEPTINCOMINGCALL
-                if (st.sim_call_status == 3u) {
-                    st.sim_call_status = 4u;
-                    RilCallInfoV2 ci{};
-                    build_call_info(st.sim_call_exec, st.sim_call_id, 1u, 4u, st.sim_call_addr, ci);
-                    push_notify_locked(st, kNotifyCallProgressInfo, &ci, sizeof(ci));
-                }
-            }
-            break;
-        }
+        // Calls and SMS have no Android host transport yet. Do not report success or
+        // manufacture call/message identifiers: Windows must see these operations fail
+        // until the real Android Telecom/SmsManager bridge is connected.
+        case 49:  // RIL_Dial
+        case 50:  // RIL_ManageCalls
         case 67:  // RIL_SendDTMF
         case 68:  // RIL_StartDTMF
         case 69:  // RIL_StopDTMF
+        case 70:  // RIL_GetMsgServiceOptions
+        case 76:  // RIL_GetMsgInUiccStatus
         case 78:  // RIL_SetMsgMemoryStatus
+        case 79:  // RIL_SendMsg
+        case 80:  // RIL_GetSMSC
         case 81:  // RIL_SetSMSC
-            push_reply(st, 1, req.cmd_id, req.context);
-            break;
-        case 70: {  // RIL_GetMsgServiceOptions(hUiccApp=p0) -> u32 options (CellularAPI.dll 0x18005468c)
-            u32 opts = 0x07u;
-            push_reply(st, 1, req.cmd_id, req.context, &opts, sizeof(opts));
-            break;
-        }
-        case 76: {  // RIL_GetMsgInUiccStatus(hUiccApp=p0, dwStorage=p1) -> u32 status (CellularAPI.dll 0x18005468c)
-            u32 status = 0u;
-            push_reply(st, 1, req.cmd_id, req.context, &status, sizeof(status));
-            break;
-        }
-        case 79: {  // RIL_SendMsg -> RILSENDMSGRESPONSE (32 B, rilapitypes.h; no number/text logged)
-            u32 ref = 0;
-            {
-                std::lock_guard lk(st.mu);
-                ref = ++st.sim_msg_ref;
-            }
-            struct {
-                u32 cbSize;
-                u32 dwParams;
-                u32 hrReturn;
-                u32 dwCDMACauseCode;
-                u32 dwCDMAErrorClass;
-                u32 dwGWLTransportCode;
-                u32 dwGWLRelayCode;
-                u32 dwMsgID;
-            } resp = {32u, 0x21u, 0u, 0u, 0u, 0u, 0u, ref};
-            static_assert(sizeof(resp) == 0x20);
-            PN_INFO("[ril] simulated SMS sent (exec=%u ref=%u plen=%u)", p0, ref, plen);
-            push_reply(st, 1, req.cmd_id, req.context, &resp, sizeof(resp));
-            break;
-        }
-        case 82: {  // RIL_GetIMSStatus(dwExecutor=p0) -> 0x18 B (not registered for IMS, fallback to CS SMS; CellularAPI.dll 0x180030df0)
-            const u32 exec = p0 < kMaxSims ? p0 : 0u;
-            u32 ims[6] = {0x18u, 0x03u, exec, 0u, 0u, 0u};
-            push_reply(st, 1, req.cmd_id, req.context, ims, sizeof(ims));
-            break;
-        }
-        case 80: {  // RIL_GetSMSC -> RILADDRESS (0x210 B, CellularAPI.dll 0x1800528b0)
-            RilAddress smsc{};
-            smsc.cbSize = sizeof(smsc);
-            smsc.dwParams = 0x07u;
-            smsc.dwType = 1u;
-            smsc.dwNumPlan = 1u;
-            static constexpr char16_t kSyntheticSmsc[] = u"+84980000000";
-            std::memcpy(smsc.wszAddress, kSyntheticSmsc, sizeof(kSyntheticSmsc));
-            push_reply(st, 1, req.cmd_id, req.context, &smsc, sizeof(smsc));
+        case 82: { // RIL_GetIMSStatus (SMS transport is not implemented)
+            u32 err[4] = {16, 0, 0x81000001u, 0};
+            PN_REFUSED("[ril] unsupported call/SMS command cmd=%u", req.cmd_id);
+            push_reply(st, 2, req.cmd_id, req.context, err, sizeof(err));
             break;
         }
         case 91: {  // RIL_GetRFState (0x5b) -> match cellular_os_enabled
