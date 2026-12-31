@@ -5,6 +5,9 @@
 #include <asm/hwcap.h>
 #include <dirent.h>
 #include <fcntl.h>
+#if defined(__ANDROID__)
+#include <malloc.h>
+#endif
 #include <sys/auxv.h>
 #include <sys/file.h>
 #include <sys/mman.h>
@@ -621,7 +624,20 @@ void saver_thread_main() {
             batch.swap(g_pending);
             g_flushing = true;
         }
-        if (!batch.empty()) persist_batch(std::move(batch));
+        if (!batch.empty()) {
+            persist_batch(std::move(batch));
+            batch.clear();
+            batch.shrink_to_fit();
+#if defined(__ANDROID__) && defined(M_PURGE_ALL)
+            if (!mallopt(M_PURGE_ALL, 0)) {
+#ifdef M_PURGE
+                mallopt(M_PURGE, 0);
+#endif
+            }
+#elif defined(__ANDROID__) && defined(M_PURGE)
+            mallopt(M_PURGE, 0);
+#endif
+        }
         {
             std::lock_guard lk(g_save_mu);
             g_flushing = false;
@@ -805,7 +821,20 @@ void aot_flush() {
         std::vector<Dynarmic::A32::AotBlock> batch;
         batch.swap(g_pending);
         lk.unlock();
-        if (!batch.empty()) persist_batch(std::move(batch));
+        if (!batch.empty()) {
+            persist_batch(std::move(batch));
+            batch.clear();
+            batch.shrink_to_fit();
+#if defined(__ANDROID__) && defined(M_PURGE_ALL)
+            if (!mallopt(M_PURGE_ALL, 0)) {
+#ifdef M_PURGE
+                mallopt(M_PURGE, 0);
+#endif
+            }
+#elif defined(__ANDROID__) && defined(M_PURGE)
+            mallopt(M_PURGE, 0);
+#endif
+        }
         return;
     }
     if (g_pending.empty() && !g_flushing) return;

@@ -759,7 +759,13 @@ void freeze_threads() {
     lk.unlock();
     wow::aot_trim();
     wow::trim_jit();
+#if defined(M_PURGE_ALL)
+    if (!mallopt(M_PURGE_ALL, 0)) {
 #ifdef M_PURGE
+        mallopt(M_PURGE, 0);
+#endif
+    }
+#elif defined(M_PURGE)
     mallopt(M_PURGE, 0);
 #endif
 }

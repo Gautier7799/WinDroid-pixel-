@@ -586,7 +586,7 @@ void trim_jit() {
             }
             freed += cpu->jit->ReleaseCacheMemory();
         }
-        g_taken[i / 64].fetch_and(~bit, std::memory_order_release);
+        give_back(cpu);
     }
     if (freed) PN_INFO("[wow64] trimmed %zu MB of JIT code cache on suspend", freed >> 20);
 }
