@@ -20,32 +20,8 @@ namespace {
 constexpr u32 kNotifySlotInfoChanged = 0x10000104u;
 constexpr u32 kNotifyRegStatusChanged = 0x1000010Du;
 constexpr u32 kNotifySignalQuality = 0x10000114u;
-constexpr u32 kNotifyCallProgressInfo = 0x10000118u;
 
 #pragma pack(push, 1)
-struct RilAddress {
-    u32 cbSize;
-    u32 dwParams;
-    u32 dwType;
-    u32 dwNumPlan;
-    char16_t wszAddress[256];
-};
-static_assert(sizeof(RilAddress) == 0x210);
-
-struct RilCallInfoV2 {
-    u32 cbSize;
-    u32 dwParams;
-    u32 dwExecutor;
-    u32 dwID;
-    u32 dwDirection;
-    u32 dwStatus;
-    u32 dwType;
-    u32 dwMultiparty;
-    RilAddress raAddress;
-    u8 rest[0x65C - 0x230];
-};
-static_assert(sizeof(RilCallInfoV2) == 0x65C);
-
 struct RilAccessTechnology {
     u32 cbSize;
     u32 dwParams;
@@ -303,28 +279,6 @@ void push_reply(RilState& st, u32 result_code, u32 cmd_id, u64 ctx, const void* 
     if (payload && plen) std::memcpy(msg.data() + sizeof(hdr), payload, plen);
     std::lock_guard lk(st.mu);
     st.replies.push_back(std::move(msg));
-}
-
-void build_call_info(u32 exec, u32 call_id, u32 direction, u32 status, const RilAddress& addr, RilCallInfoV2& out) {
-    std::memset(&out, 0, sizeof(out));
-    out.cbSize = sizeof(out);
-    // RIL_PARAM_CI_EXECUTOR..RIL_PARAM_CI_ADDRESS (bits 0..6 = 0x7F).
-    out.dwParams = 0x7Fu;
-    out.dwExecutor = exec;
-    out.dwID = call_id;
-    out.dwDirection = direction;  // 1=INCOMING, 2=OUTGOING (1-based matching dwStatus)
-    out.dwStatus = status;        // Verified from CellularAPI.dll: 5=DISCONNECTED (0x180021740), 8=HANDOVER (0x1800214dc)
-    out.dwType = 2u;              // 1-based RIL_CALLTYPE_VOICE
-    out.dwMultiparty = 1u;        // 1-based RIL_CALL_SINGLEPARTY
-    out.raAddress = addr;
-    out.raAddress.cbSize = sizeof(out.raAddress);
-    if (!out.raAddress.dwParams) out.raAddress.dwParams = 0x07u;
-}
-
-size_t addr_digit_len(const RilAddress& addr) {
-    size_t n = 0;
-    while (n < std::size(addr.wszAddress) && addr.wszAddress[n]) ++n;
-    return n;
 }
 
 void push_notify_locked(RilState& st, u32 notify_code, const void* payload = nullptr, size_t plen = 0) {
