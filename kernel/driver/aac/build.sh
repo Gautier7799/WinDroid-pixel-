@@ -22,7 +22,10 @@ for f in "$FAAD"/libfaad/*.c; do
     zig cc -target "$TARGET" -O2 -DHAVE_CONFIG_H "-I$FAAD" "-I$FAAD/include" "-I$FAAD/libfaad" -fno-stack-protector -w -c -o "$O/faad_$base.obj" "$f"
     objects+=("$O/faad_$base.obj")
 done
-zig c++ -target "$TARGET" -O2 -std=c++20 "-I$FAAD/include" -fno-exceptions -fno-rtti -fno-threadsafe-statics -fno-stack-protector -Wall -Wno-unknown-pragmas -c -o "$O/main.obj" "$HERE/main.cpp"
-objects+=("$O/main.obj")
+files=(main); [[ "$ARM" != "arm" ]] || files=(main arm)
+for f in "${files[@]}"; do
+    zig c++ -target "$TARGET" -O2 -std=c++20 "-I$FAAD/include" -fno-exceptions -fno-rtti -fno-threadsafe-statics -fno-stack-protector -fcheck-new -Wall -Wno-unknown-pragmas -c -o "$O/$f.obj" "$HERE/$f.cpp"
+    objects+=("$O/$f.obj")
+done
 "$LLD/lld-link" /nologo "/machine:$MACHINE" /dll /entry:DllMain /nodefaultlib /opt:ref /Brepro /export:DllGetClassObject,PRIVATE /export:DllCanUnloadNow,PRIVATE "/out:$1" "${objects[@]}" "${libs[@]}"
 rm -f "${1%.dll}.lib"

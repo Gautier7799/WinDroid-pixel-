@@ -1831,11 +1831,13 @@ static void mount_all() {
         plugin(microphone_plugin::kClass, microphone_plugin::kFile);
         if (speaker_is_on_the_drive() && apps_are_installed()) recording_endpoint(machine), recording_buffer(machine);
     }
-    // Open-source AAC MFTs (pntaac.dll):
-    // - Decoder uses our own CLSID registered as Media Foundation's Preferred AAC decoder (matching video_registry()),
-    //   leaving Microsoft's {32D186A7-218F-4C75-8876-DD77273A8999} untouched.
-    // - ReMuxer {BBA922ED-0AB7-40A7-9E69-495984866A23} has no MediaFoundation\Transforms/Preferred entry in the
-    //   10.0.15254 SOFTWARE hive (only CLSID/InprocServer32), so it is kept there pending maintainer decision.
+    // AAC sound: two transforms of our own in pntaac.dll (driver/aac, made with FAAD2; research/09-camera.md, section 17).
+    // - The decoder has a class of its own and is the one that Preferred names, as ours for H.264 is (video_registry). Microsoft's
+    //   {32D186A7-218F-4C75-8876-DD77273A8999} stays registered as it is.
+    // - The ReMuxer (ADTS <-> raw) is asked for by Microsoft's class id only, so that class is replaced: its InprocServer32 names
+    //   our file instead of MSAudDecMFT.dll. The project's owner decided so in PR 38. Microsoft's file is neither changed nor used.
+    // Only while our file is on the drive. Every process sets these values before the journal is open, so they are in memory and
+    // never on the drive: without the file, Microsoft's path is there again at the next start.
     {
         constexpr const char16_t* kAacDecoderId = u"{8C6D1E2A-4F3B-4A79-9E51-2D7A0C8B6E41}";
         constexpr const char16_t* kAacDecoderBare = u"8C6D1E2A-4F3B-4A79-9E51-2D7A0C8B6E41";
@@ -1875,7 +1877,7 @@ static void mount_all() {
             reg_set_text(pref, u"{000000ff-0000-0010-8000-00AA00389B71}", kAacDecoderId);
             reg_set_text(pref, u"{00001600-0000-0010-8000-00AA00389B71}", kAacDecoderId);
 
-            // ReMuxer: CLSID only (no Transforms/Preferred lookup path on 10.0.15254)
+            // ReMuxer: these two values of Microsoft's class, nothing else.
             const auto remux_cls = reg_make(classes_path + u"CLSID\\" + kAacRemuxerId + u"\\InprocServer32");
             reg_set_text(remux_cls, u"", u"%SystemRoot%\\System32\\pntaac.dll", reg::REG_EXPAND_SZ);
             reg_set_text(remux_cls, u"ThreadingModel", u"Both");

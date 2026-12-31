@@ -1,6 +1,6 @@
-// pntaac.dll: clean open-source Media Foundation IMFTransform plugins for Windows 10 Mobile:
-//   - CLSID {BBA922ED-0AB7-40A7-9E69-495984866A23}: AAC Audio ReMuxer MFT (ADTS <-> Raw AAC)
-//   - CLSID {8C6D1E2A-4F3B-4A79-9E51-2D7A0C8B6E41}: AAC Audio Decoder MFT (own CLSID, registered as Preferred)
+// pntaac.dll: Media Foundation transforms for AAC sound, our own code around the FAAD2 decoder:
+//   - {BBA922ED-0AB7-40A7-9E69-495984866A23}: the ReMuxer (ADTS <-> raw AAC). The class id is Microsoft's: ours stands in its place.
+//   - {8C6D1E2A-4F3B-4A79-9E51-2D7A0C8B6E41}: the decoder, a class of our own beside Microsoft's, which Preferred names.
 // Code from FAAD2 is copyright (c) Nero AG, www.nero.com (GPLv2+).
 #include <windows.h>
 
@@ -34,6 +34,7 @@ void operator delete(void* p, size_t) noexcept {
 extern "C" {
 void* __cdecl malloc(size_t n) { return HeapAlloc(GetProcessHeap(), 0, n ? n : 1); }
 void* __cdecl calloc(size_t cnt, size_t sz) {
+    if (sz && cnt > SIZE_MAX / sz) return nullptr;
     const size_t total = cnt * sz;
     return HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, total ? total : 1);
 }
@@ -53,24 +54,6 @@ int __cdecl __stdio_common_vfprintf(unsigned long long, void*, const char*, void
 #if !defined(_MSC_VER)
 // GNU/MinGW targets (zig cc *-windows-gnu) emit direct fprintf calls from FAAD2's ps_dec.c/syntax.c.
 int __cdecl fprintf(void*, const char*, ...) { return 0; }
-#endif
-#if defined(_M_ARM)
-// Windows ARM32 ABI (verified against clang thumbv7 codegen): r1:r0 = divisor, r3:r2 = dividend -> r1:r0 = quotient.
-int64_t __rt_sdiv64(int64_t divisor, int64_t dividend) {
-    if (divisor == 0) return 0;
-    const bool neg_q = (dividend < 0) ^ (divisor < 0);
-    uint64_t n = dividend < 0 ? static_cast<uint64_t>(-(dividend + 1)) + 1ULL : static_cast<uint64_t>(dividend);
-    uint64_t d = divisor < 0 ? static_cast<uint64_t>(-(divisor + 1)) + 1ULL : static_cast<uint64_t>(divisor);
-    uint64_t q = 0, r = 0;
-    for (int i = 63; i >= 0; --i) {
-        r = (r << 1) | ((n >> i) & 1ULL);
-        if (r >= d) {
-            r -= d;
-            q |= (1ULL << i);
-        }
-    }
-    return neg_q ? -static_cast<int64_t>(q) : static_cast<int64_t>(q);
-}
 #endif
 }  // extern "C"
 
@@ -106,6 +89,7 @@ constexpr GUID kMajorAudio = {0x73647561, 0x0000, 0x0010, {0x80, 0x00, 0x00, 0xA
 constexpr GUID kSubtypePcm = {0x00000001, 0x0000, 0x0010, {0x80, 0x00, 0x00, 0xAA, 0x00, 0x38, 0x9B, 0x71}};
 constexpr GUID kSubtypeFloat = {0x00000003, 0x0000, 0x0010, {0x80, 0x00, 0x00, 0xAA, 0x00, 0x38, 0x9B, 0x71}};
 constexpr GUID kSubtypeAac = {0x00001610, 0x0000, 0x0010, {0x80, 0x00, 0x00, 0xAA, 0x00, 0x38, 0x9B, 0x71}};
+constexpr GUID kSubtypeAdts = {0x00001600, 0x0000, 0x0010, {0x80, 0x00, 0x00, 0xAA, 0x00, 0x38, 0x9B, 0x71}};
 constexpr GUID kSubtypeRawAac1 = {0x000000FF, 0x0000, 0x0010, {0x80, 0x00, 0x00, 0xAA, 0x00, 0x38, 0x9B, 0x71}};
 
 constexpr GUID kMtMajorType = {0x48EBA18E, 0xF8C9, 0x4687, {0xBF, 0x11, 0x0A, 0x74, 0xC9, 0xF9, 0x6A, 0x8F}};
@@ -139,7 +123,11 @@ uint32_t default_channel_mask(uint32_t ch) {
     switch (ch) {
         case 1: return 0x4;    // SPEAKER_FRONT_CENTER
         case 2: return 0x3;    // SPEAKER_FRONT_LEFT | SPEAKER_FRONT_RIGHT
+        case 3: return 0x7;    // and the centre
+        case 4: return 0x107;  // and one at the back
+        case 5: return 0x37;   // and two at the back
         case 6: return 0x3F;   // 5.1
+        case 7: return 0x13F;  // 6.1
         case 8: return 0x63F;  // 7.1
         default: return ch >= 2 ? 0x3 : 0x4;
     }
@@ -151,48 +139,39 @@ struct MfPlat {
     using CreateMemoryBufferFn = HRESULT(WINAPI*)(DWORD, IMFMediaBuffer**);
     using CreateAttributesFn = HRESULT(WINAPI*)(IMFAttributes**, UINT32);
 
-    volatile LONG state = 0;  // 0 = uninit, 1 = initializing, 2 = ready
-    HMODULE mod = nullptr;
+    volatile LONG ready = 0;
     CreateMediaTypeFn create_media_type = nullptr;
     CreateSampleFn create_sample = nullptr;
     CreateMemoryBufferFn create_memory_buffer = nullptr;
     CreateAttributesFn create_attributes = nullptr;
 
+    // Several threads may get here at once. None waits for another: each finds the same functions and stores the same
+    // addresses, and `ready` is set after them. mfplat.dll stays loaded.
     bool init() {
-        for (;;) {
-            const LONG s = InterlockedCompareExchange(&state, 0, 0);
-            if (s == 2) return true;
-            if (InterlockedCompareExchange(&state, 1, 0) == 0) {
-                HMODULE m = mod ? mod : LoadLibraryW(L"mfplat.dll");
-                if (!m) {
-                    InterlockedExchange(&state, 0);
-                    return false;
-                }
-                auto cmt = reinterpret_cast<CreateMediaTypeFn>(GetProcAddress(m, "MFCreateMediaType"));
-                auto cs = reinterpret_cast<CreateSampleFn>(GetProcAddress(m, "MFCreateSample"));
-                auto cmb = reinterpret_cast<CreateMemoryBufferFn>(GetProcAddress(m, "MFCreateMemoryBuffer"));
-                auto ca = reinterpret_cast<CreateAttributesFn>(GetProcAddress(m, "MFCreateAttributes"));
-                mod = m;
-                if (!cmt || !cs || !cmb || !ca) {
-                    InterlockedExchange(&state, 0);
-                    return false;
-                }
-                create_media_type = cmt;
-                create_sample = cs;
-                create_memory_buffer = cmb;
-                create_attributes = ca;
-                InterlockedExchange(&state, 2);
-                return true;
-            }
-            YieldProcessor();
-        }
+        if (InterlockedCompareExchange(&ready, 0, 0)) return true;
+        HMODULE m = LoadLibraryW(L"mfplat.dll");
+        if (!m) return false;
+        auto cmt = reinterpret_cast<CreateMediaTypeFn>(GetProcAddress(m, "MFCreateMediaType"));
+        auto cs = reinterpret_cast<CreateSampleFn>(GetProcAddress(m, "MFCreateSample"));
+        auto cmb = reinterpret_cast<CreateMemoryBufferFn>(GetProcAddress(m, "MFCreateMemoryBuffer"));
+        auto ca = reinterpret_cast<CreateAttributesFn>(GetProcAddress(m, "MFCreateAttributes"));
+        if (!cmt || !cs || !cmb || !ca) return false;
+        create_media_type = cmt;
+        create_sample = cs;
+        create_memory_buffer = cmb;
+        create_attributes = ca;
+        InterlockedExchange(&ready, 1);
+        return true;
     }
 };
 
 MfPlat g_mf;
 
+// Bytes waiting for the rest of their frame. What is taken from the front only moves `at`; the bytes themselves move once,
+// at the next append, so that a buffer full of tiny frames does not cost the square of its length.
 struct ByteBuf {
     uint8_t* data = nullptr;
+    size_t at = 0;
     size_t len = 0;
     size_t cap = 0;
 
@@ -200,34 +179,35 @@ struct ByteBuf {
     void free_buf() {
         if (data) HeapFree(GetProcessHeap(), 0, data);
         data = nullptr;
-        len = cap = 0;
+        at = len = cap = 0;
     }
-    void clear() { len = 0; }
-    bool reserve(size_t need) {
-        if (need <= cap) return true;
-        size_t ncap = cap ? cap * 2 : 4096;
-        while (ncap < need) ncap *= 2;
-        uint8_t* p = static_cast<uint8_t*>(
-            data ? HeapReAlloc(GetProcessHeap(), 0, data, ncap) : HeapAlloc(GetProcessHeap(), 0, ncap));
-        if (!p) return false;
-        data = p;
-        cap = ncap;
-        return true;
-    }
+    void clear() { at = len = 0; }
+    uint8_t* front() const { return data + at; }
+    size_t size() const { return len - at; }
     bool append(const uint8_t* src, size_t n) {
         if (!n) return true;
-        if (!reserve(len + n)) return false;
+        if (at) {
+            memmove(data, data + at, len - at);
+            len -= at;
+            at = 0;
+        }
+        if (n > SIZE_MAX / 4 - len) return false;
+        if (len + n > cap) {
+            size_t ncap = cap ? cap : 4096;
+            while (ncap < len + n) ncap *= 2;
+            uint8_t* p = static_cast<uint8_t*>(
+                data ? HeapReAlloc(GetProcessHeap(), 0, data, ncap) : HeapAlloc(GetProcessHeap(), 0, ncap));
+            if (!p) return false;
+            data = p;
+            cap = ncap;
+        }
         memcpy(data + len, src, n);
         len += n;
         return true;
     }
     void consume(size_t n) {
-        if (n >= len) {
-            len = 0;
-            return;
-        }
-        memmove(data, data + n, len - n);
-        len -= n;
+        at += n;
+        if (at >= len) at = len = 0;
     }
 };
 
@@ -258,7 +238,7 @@ struct FrameQueue {
     }
 
     bool push(const uint8_t* bytes, uint32_t len, LONGLONG time, LONGLONG dur, bool has_time, bool disc) {
-        if (count >= kCap) return false;
+        if (full()) return false;
         uint8_t* copy = static_cast<uint8_t*>(HeapAlloc(GetProcessHeap(), 0, len ? len : 1));
         if (!copy) return false;
         if (len) memcpy(copy, bytes, len);
@@ -266,6 +246,8 @@ struct FrameQueue {
         ++count;
         return true;
     }
+
+    bool full() const { return count >= kCap; }
 
     bool peek(QueuedFrame& out) const {
         if (!count) return false;
@@ -337,10 +319,13 @@ HRESULT deliver_output_sample(const QueuedFrame& f, bool more_pending, MFT_OUTPU
     }
     if (f.len) memcpy(dst, f.data, f.len);
     buf->Unlock();
-    buf->SetCurrentLength(f.len);
-
-    if (added_buf) out_sample->AddBuffer(buf);
+    hr = buf->SetCurrentLength(f.len);
+    if (SUCCEEDED(hr) && added_buf) hr = out_sample->AddBuffer(buf);
     buf->Release();
+    if (FAILED(hr)) {
+        if (allocated_sample) out_sample->Release();
+        return hr;
+    }
 
     if (f.has_time) out_sample->SetSampleTime(f.time);
     if (f.duration > 0) out_sample->SetSampleDuration(f.duration);
@@ -369,7 +354,8 @@ struct AacInputDesc {
 HRESULT parse_aac_input_type(IMFMediaType* mt, AacInputDesc& d) {
     GUID major{}, sub{};
     if (FAILED(mt->GetGUID(kMtMajorType, &major)) || !same_guid(major, kMajorAudio)) return MF_E_INVALIDMEDIATYPE;
-    if (FAILED(mt->GetGUID(kMtSubtype, &sub)) || (!same_guid(sub, kSubtypeAac) && !same_guid(sub, kSubtypeRawAac1)))
+    if (FAILED(mt->GetGUID(kMtSubtype, &sub)) ||
+        (!same_guid(sub, kSubtypeAac) && !same_guid(sub, kSubtypeAdts) && !same_guid(sub, kSubtypeRawAac1)))
         return MF_E_INVALIDMEDIATYPE;
 
     d = {};
@@ -382,8 +368,8 @@ HRESULT parse_aac_input_type(IMFMediaType* mt, AacInputDesc& d) {
     if (!d.bits_per_sample) d.bits_per_sample = 16;
 
     d.has_payload = SUCCEEDED(mt->GetUINT32(kMtAacPayloadType, &d.payload_type));
-    if (same_guid(sub, kSubtypeRawAac1)) {
-        d.payload_type = 0;
+    if (!same_guid(sub, kSubtypeAac)) {
+        d.payload_type = same_guid(sub, kSubtypeAdts) ? 1 : 0;
         d.has_payload = true;
     }
 
@@ -548,6 +534,9 @@ public:
         if (FAILED(hr)) return hr;
         if (flags & MFT_SET_TYPE_TEST_ONLY) return S_OK;
 
+        // Another format: the output type agreed on for the old one does not hold any longer.
+        if (out_type_ && (d.sample_rate != in_desc_.sample_rate || d.channels != in_desc_.channels))
+            out_type_->Release(), out_type_ = nullptr;
         if (in_type_) in_type_->Release();
         in_type_ = mt;
         in_type_->AddRef();
@@ -634,6 +623,7 @@ public:
     HRESULT STDMETHODCALLTYPE ProcessMessage(MFT_MESSAGE_TYPE msg, ULONG_PTR) override {
         ScopedLock lk(&cs_);
         if (msg == MFT_MESSAGE_COMMAND_FLUSH) reset_state_locked();
+        if (msg == MFT_MESSAGE_COMMAND_DRAIN && !more_) pending_.clear();  // the rest of that frame does not come
         return S_OK;
     }
 
@@ -668,45 +658,17 @@ public:
         }
 
         const LONGLONG frame_dur = frames_to_hns(1024u, in_desc_.sample_rate);
-        if (has_st && (!has_next_time_ || pending_.len == 0)) {
+        if (disc) pending_.clear();
+        if (has_st && (!has_next_time_ || pending_.size() == 0)) {
             next_time_ = st;
             has_next_time_ = true;
         }
 
         HRESULT result = S_OK;
         if (in_payload_type_ == 1) {
-            if (!pending_.append(ptr, cur_len)) {
-                result = E_OUTOFMEMORY;
-            } else {
-                bool first = true;
-                for (;;) {
-                    pntaac::AdtsFrame f{};
-                    const auto status = pntaac::parse_adts_frame(pending_.data, pending_.len, f);
-                    if (status == pntaac::AdtsStatus::NoSync) {
-                        pending_.clear();
-                        break;
-                    }
-                    if (status == pntaac::AdtsStatus::NeedMoreData) {
-                        if (f.offset > 0) pending_.consume(f.offset);
-                        break;
-                    }
-                    const LONGLONG fd = frame_dur * (f.num_raw_blocks ? f.num_raw_blocks : 1);
-                    const uint8_t* out_bytes =
-                        (out_payload_type_ == 0) ? (pending_.data + f.offset + f.header_len) : (pending_.data + f.offset);
-                    const uint32_t out_len =
-                        static_cast<uint32_t>((out_payload_type_ == 0) ? f.payload_len : f.frame_len);
-                    if (out_len > 0) {
-                        if (!queue_.push(out_bytes, out_len, next_time_, fd, has_next_time_, first && disc)) {
-                            result = E_OUTOFMEMORY;
-                            break;
-                        }
-                        if (has_next_time_) next_time_ += fd;
-                        first = false;
-                    }
-                    pending_.consume(f.offset + f.frame_len);
-                }
-            }
-        } else {
+            disc_ = disc_ || disc;
+            result = pending_.append(ptr, cur_len) ? split_pending_locked() : E_OUTOFMEMORY;
+        } else if (cur_len > 0) {
             const LONGLONG fd = has_dur && dur > 0 ? dur : frame_dur;
             if (out_payload_type_ == 0) {
                 if (!queue_.push(ptr, cur_len, has_st ? st : next_time_, fd, has_st || has_next_time_, disc))
@@ -745,15 +707,45 @@ public:
 
         QueuedFrame f{};
         queue_.peek(f);
-        HRESULT hr = deliver_output_sample(f, queue_.count > 1, &samples[0]);
+        HRESULT hr = deliver_output_sample(f, queue_.count > 1 || more_, &samples[0]);
         if (SUCCEEDED(hr)) {
             queue_.pop(f);
             if (f.data) HeapFree(GetProcessHeap(), 0, f.data);
+            if (more_ && queue_.count == 0) split_pending_locked();
         }
         return hr;
     }
 
 private:
+    // Queues the whole frames in pending_. When the queue is full the rest stays there (more_), until it is empty again.
+    HRESULT split_pending_locked() {
+        more_ = false;
+        for (;;) {
+            if (queue_.full()) return more_ = true, S_OK;
+            pntaac::AdtsFrame f{};
+            const auto status = pntaac::parse_adts_frame(pending_.front(), pending_.size(), f);
+            if (status != pntaac::AdtsStatus::Ok) {
+                pending_.consume(status == pntaac::AdtsStatus::NoSync ? pending_.size() : f.offset);
+                return S_OK;
+            }
+            const LONGLONG fd = frames_to_hns(1024u * f.num_raw_blocks, pntaac::sample_rate_from_index(f.freq_index));
+            const bool raw = out_payload_type_ == 0;
+            const uint8_t* bytes = pending_.front() + f.offset + (raw ? f.header_len : 0);
+            const uint32_t len = static_cast<uint32_t>(raw ? f.payload_len : f.frame_len);
+            HRESULT hr = S_OK;
+            if (raw && f.num_raw_blocks > 1) {
+                // Several blocks have no borders that could be found without decoding them: not one raw access unit.
+                if (skipped_++ < 3) say("[pntaac-remux] skipping ADTS frame with %u raw data blocks", f.num_raw_blocks);
+            } else if (len > 0) {
+                if (queue_.push(bytes, len, next_time_, fd, has_next_time_, disc_)) disc_ = false;
+                else hr = E_OUTOFMEMORY;
+            }
+            if (has_next_time_) next_time_ += fd;
+            pending_.consume(f.offset + f.frame_len);
+            if (FAILED(hr)) return hr;
+        }
+    }
+
     HRESULT make_output_type(uint32_t payload, IMFMediaType** out) {
         IMFMediaType* mt = nullptr;
         HRESULT hr = g_mf.create_media_type(&mt);
@@ -782,6 +774,8 @@ private:
         pending_.clear();
         next_time_ = 0;
         has_next_time_ = false;
+        more_ = disc_ = false;
+        skipped_ = 0;
     }
 
     volatile LONG ref_ = 1;
@@ -797,6 +791,9 @@ private:
     FrameQueue queue_;
     LONGLONG next_time_ = 0;
     bool has_next_time_ = false;
+    bool more_ = false;  // the queue was full: pending_ still has whole frames
+    bool disc_ = false;  // the next frame is the first after a gap
+    int skipped_ = 0;
 };
 
 // ============================================================================================
@@ -888,13 +885,13 @@ public:
         if (id != 0) return MF_E_INVALIDSTREAMNUMBER;
         if (!out) return E_POINTER;
         *out = nullptr;
-        if (index >= 2) return MF_E_NO_MORE_TYPES;
+        if (index >= 3) return MF_E_NO_MORE_TYPES;
         if (!g_mf.init()) return E_FAIL;
         IMFMediaType* mt = nullptr;
         HRESULT hr = g_mf.create_media_type(&mt);
         if (FAILED(hr)) return hr;
         mt->SetGUID(kMtMajorType, kMajorAudio);
-        mt->SetGUID(kMtSubtype, index == 0 ? kSubtypeAac : kSubtypeRawAac1);
+        mt->SetGUID(kMtSubtype, index == 0 ? kSubtypeAac : index == 1 ? kSubtypeRawAac1 : kSubtypeAdts);
         *out = mt;
         return S_OK;
     }
@@ -935,11 +932,16 @@ public:
         in_payload_type_ = d.has_payload ? d.payload_type : 0u;
         in_payload_auto_ = !d.has_payload;
 
-        if (!init_decoder_locked()) {
+        uint32_t rate = 0, ch = 0;
+        if (!init_decoder_locked(d.asc, d.asc_len, rate, ch)) {
             in_type_->Release();
             in_type_ = nullptr;
             return MF_E_INVALIDMEDIATYPE;
         }
+        // Another format: the output type agreed on for the old one does not hold any longer.
+        if (out_type_ && (rate != out_rate_ || ch != out_channels_)) out_type_->Release(), out_type_ = nullptr;
+        out_rate_ = rate;
+        out_channels_ = ch;
         reset_state_locked();
         return S_OK;
     }
@@ -1022,6 +1024,7 @@ public:
             reset_state_locked();
             if (dec_) NeAACDecPostSeekReset(dec_, 0);
         }
+        if (msg == MFT_MESSAGE_COMMAND_DRAIN && !more_) pending_.clear();  // the rest of that frame does not come
         return S_OK;
     }
 
@@ -1054,46 +1057,19 @@ public:
             in_payload_auto_ = false;
         }
 
-        if (has_st && (!has_next_time_ || disc || pending_.len == 0)) {
+        if (disc) pending_.clear();
+        if (has_st && (!has_next_time_ || pending_.size() == 0)) {
             next_time_ = st;
             has_next_time_ = true;
         }
-        if (disc && dec_) NeAACDecPostSeekReset(dec_, 0);
+        if (disc) NeAACDecPostSeekReset(dec_, 0);
 
         HRESULT result = S_OK;
+        disc_ = disc_ || disc;
         if (in_payload_type_ == 1) {
-            if (!pending_.append(ptr, cur_len)) {
-                result = E_OUTOFMEMORY;
-            } else {
-                bool first = true;
-                for (;;) {
-                    pntaac::AdtsFrame f{};
-                    const auto status = pntaac::parse_adts_frame(pending_.data, pending_.len, f);
-                    if (status == pntaac::AdtsStatus::NoSync) {
-                        pending_.clear();
-                        break;
-                    }
-                    if (status == pntaac::AdtsStatus::NeedMoreData) {
-                        if (f.offset > 0) pending_.consume(f.offset);
-                        break;
-                    }
-                    if (f.num_raw_blocks > 1) {
-                        if (err_logged_++ < 3)
-                            say("[pntaac-dec] skipping ADTS frame with %u raw data blocks", f.num_raw_blocks);
-                        pending_.consume(f.offset + f.frame_len);
-                        continue;
-                    }
-                    if (!decode_raw_au_locked(pending_.data + f.offset + f.header_len,
-                                              static_cast<uint32_t>(f.payload_len), first && disc)) {
-                        result = E_OUTOFMEMORY;
-                        break;
-                    }
-                    first = false;
-                    pending_.consume(f.offset + f.frame_len);
-                }
-            }
+            result = pending_.append(ptr, cur_len) ? decode_pending_locked() : E_OUTOFMEMORY;
         } else if (cur_len > 0) {
-            if (!decode_raw_au_locked(ptr, cur_len, disc)) result = E_OUTOFMEMORY;
+            if (!decode_raw_au_locked(ptr, cur_len)) result = E_OUTOFMEMORY;
         }
 
         buf->Unlock();
@@ -1113,10 +1089,11 @@ public:
 
         QueuedFrame f{};
         queue_.peek(f);
-        HRESULT hr = deliver_output_sample(f, queue_.count > 1, &samples[0]);
+        HRESULT hr = deliver_output_sample(f, queue_.count > 1 || more_, &samples[0]);
         if (SUCCEEDED(hr)) {
             queue_.pop(f);
             if (f.data) HeapFree(GetProcessHeap(), 0, f.data);
+            if (more_ && queue_.count == 0) decode_pending_locked();
         }
         return hr;
     }
@@ -1129,7 +1106,8 @@ private:
         }
     }
 
-    bool init_decoder_locked() {
+    // A new decoder for this AudioSpecificConfig; `rate` and `ch` are what comes out of it.
+    bool init_decoder_locked(uint8_t* asc, size_t asc_len, uint32_t& rate, uint32_t& ch) {
         close_decoder_locked();
         dec_ = NeAACDecOpen();
         if (!dec_) return false;
@@ -1140,19 +1118,74 @@ private:
         cfg->downMatrix = 0;
         NeAACDecSetConfiguration(dec_, cfg);
 
-        unsigned long rate = 0;
-        unsigned char ch = 0;
-        if (NeAACDecInit2(dec_, in_desc_.asc, static_cast<unsigned long>(in_desc_.asc_len), &rate, &ch) < 0 || !rate || !ch) {
-            say("[pntaac-dec] NeAACDecInit2 failed asc=%02x%02x", in_desc_.asc[0], in_desc_.asc[1]);
+        unsigned long r = 0;
+        unsigned char c = 0;
+        if (NeAACDecInit2(dec_, asc, static_cast<unsigned long>(asc_len), &r, &c) < 0 || !r || !c) {
+            if (err_logged_++ < 3) say("[pntaac-dec] NeAACDecInit2 failed asc=%02x%02x", asc[0], asc[1]);
             close_decoder_locked();
             return false;
         }
-        out_rate_ = static_cast<uint32_t>(rate);
-        out_channels_ = static_cast<uint32_t>(ch);
+        rate = static_cast<uint32_t>(r);
+        ch = static_cast<uint32_t>(c);
+        core_asc_[0] = asc[0];
+        core_asc_[1] = asc[1];
         return true;
     }
 
-    bool decode_raw_au_locked(uint8_t* bytes, uint32_t len, bool disc) {
+    // Mono and stereo can be made from each other; any other number of channels must be the one agreed on.
+    bool fits_output(uint32_t rate, uint32_t ch) const {
+        return rate == out_rate_ && (ch == out_channels_ || (ch <= 2 && out_channels_ <= 2));
+    }
+
+    // An ADTS header names the format of its frame, and it is right where the media type is not (HE-AAC with the rate that
+    // comes out, a file made of two). The decoder begins anew for another format; false if what comes out would not be what
+    // was agreed on with the caller, and then the frame is skipped.
+    bool follow_adts_locked(const pntaac::AdtsFrame& f) {
+        uint8_t aot = 0;
+        uint32_t rate = 0, ch = 0;
+        const uint32_t frame_rate = pntaac::sample_rate_from_index(f.freq_index);
+        const uint32_t frame_ch = pntaac::channel_count_from_config(f.chan_cfg);
+        if (!f.chan_cfg) return true;  // the channels are described in the frame itself
+        if (pntaac::parse_audio_specific_config(core_asc_, sizeof core_asc_, aot, rate, ch) && rate == frame_rate &&
+            ch == frame_ch)
+            return true;
+        uint8_t asc[2];
+        pntaac::make_audio_specific_config(f.audio_object_type, frame_rate, frame_ch, asc);
+        if (init_decoder_locked(asc, sizeof asc, rate, ch) && fits_output(rate, ch)) return true;
+        init_decoder_locked(in_desc_.asc, in_desc_.asc_len, rate, ch);
+        return false;
+    }
+
+    // Decodes the whole frames in pending_. When the queue is full the rest stays there (more_), until it is empty again.
+    HRESULT decode_pending_locked() {
+        more_ = false;
+        for (;;) {
+            if (queue_.full()) return more_ = true, S_OK;
+            pntaac::AdtsFrame f{};
+            const auto status = pntaac::parse_adts_frame(pending_.front(), pending_.size(), f);
+            if (status != pntaac::AdtsStatus::Ok) {
+                pending_.consume(status == pntaac::AdtsStatus::NoSync ? pending_.size() : f.offset);
+                return S_OK;
+            }
+            bool ok = true;
+            const bool one = f.num_raw_blocks == 1;
+            if (one && follow_adts_locked(f)) {
+                ok = decode_raw_au_locked(pending_.front() + f.offset + f.header_len, static_cast<uint32_t>(f.payload_len));
+            } else {
+                if (err_logged_++ < 3)
+                    say("[pntaac-dec] skipping ADTS frame: %u raw data blocks, rate index %u, channels %u", f.num_raw_blocks,
+                        f.freq_index, f.chan_cfg);
+                if (has_next_time_)
+                    next_time_ += frames_to_hns(1024u * f.num_raw_blocks, pntaac::sample_rate_from_index(f.freq_index));
+            }
+            pending_.consume(f.offset + f.frame_len);
+            if (!ok) return E_OUTOFMEMORY;
+        }
+    }
+
+    // One access unit into the queue. False only when memory is short; a damaged frame is skipped.
+    bool decode_raw_au_locked(uint8_t* bytes, uint32_t len) {
+        if (!dec_) return false;
         NeAACDecFrameInfo info{};
         void* decoded = NeAACDecDecode(dec_, &info, bytes, len);
         if (info.error != 0) {
@@ -1160,27 +1193,47 @@ private:
                 say("[pntaac-dec] decode error=%u (%s) len=%u", info.error, NeAACDecGetErrorMessage(info.error), len);
             return true;  // skip corrupt frame instead of aborting playback
         }
-        if (!decoded || info.samples == 0) return true;  // priming frame
+        if (!decoded || info.samples == 0 || info.channels == 0) return true;  // priming frame
 
-        const uint32_t ch = info.channels ? static_cast<uint32_t>(info.channels) : out_channels_;
-        const uint32_t rate = info.samplerate ? static_cast<uint32_t>(info.samplerate) : out_rate_;
-        const uint32_t pcm_frames = static_cast<uint32_t>(info.samples) / (ch ? ch : 1u);
-        const LONGLONG dur = frames_to_hns(pcm_frames, rate);
+        const uint32_t ch = info.channels;
+        if (!fits_output(static_cast<uint32_t>(info.samplerate), ch)) {
+            if (err_logged_++ < 3)
+                say("[pntaac-dec] skipping frame: %u Hz, %u channels", static_cast<unsigned>(info.samplerate), ch);
+            return true;
+        }
+        const uint32_t frames = static_cast<uint32_t>(info.samples) / ch;
+        const uint32_t samples = frames * out_channels_;
+        const LONGLONG dur = frames_to_hns(frames, out_rate_);
         const int16_t* s16 = static_cast<const int16_t*>(decoded);
 
-        bool ok = false;
-        if (out_float_) {
-            const uint32_t out_bytes = static_cast<uint32_t>(info.samples) * 4u;
-            float* tmp = static_cast<float*>(HeapAlloc(GetProcessHeap(), 0, out_bytes));
-            if (!tmp) return false;
-            constexpr float kScale = 1.0f / 32768.0f;
-            for (unsigned long i = 0; i < info.samples; ++i) tmp[i] = static_cast<float>(s16[i]) * kScale;
-            ok = queue_.push(reinterpret_cast<const uint8_t*>(tmp), out_bytes, next_time_, dur, has_next_time_, disc);
-            HeapFree(GetProcessHeap(), 0, tmp);
-        } else {
-            const uint32_t out_bytes = static_cast<uint32_t>(info.samples) * 2u;
-            ok = queue_.push(reinterpret_cast<const uint8_t*>(s16), out_bytes, next_time_, dur, has_next_time_, disc);
+        // AAC puts the centre first; Windows wants the order of the bits in the channel mask.
+        uint8_t from[64];
+        for (uint32_t i = 0; i < ch; ++i) from[i] = static_cast<uint8_t>(i);
+        if (ch > 2) {
+            static constexpr uint8_t kPlace[10] = {9, 2, 0, 1, 7, 8, 4, 5, 6, 3};  // by FAAD2's *_CHANNEL_*
+            auto place = [&](uint8_t c) { return info.channel_position[c] < 10 ? kPlace[info.channel_position[c]] : 9; };
+            for (uint32_t i = 1; i < ch; ++i)
+                for (uint32_t k = i; k > 0 && place(from[k]) < place(from[k - 1]); --k) {
+                    const uint8_t t = from[k];
+                    from[k] = from[k - 1];
+                    from[k - 1] = t;
+                }
         }
+
+        const uint32_t out_bytes = samples * (out_float_ ? 4u : 2u);
+        uint8_t* tmp = static_cast<uint8_t*>(HeapAlloc(GetProcessHeap(), 0, out_bytes));
+        if (!tmp) return false;
+        for (uint32_t i = 0; i < samples; ++i) {
+            int v;
+            if (ch == out_channels_) v = s16[i - i % ch + from[i % ch]];
+            else if (ch == 1) v = s16[i / 2];
+            else v = (s16[2 * i] + s16[2 * i + 1]) / 2;
+            if (out_float_) reinterpret_cast<float*>(tmp)[i] = static_cast<float>(v) * (1.0f / 32768.0f);
+            else reinterpret_cast<int16_t*>(tmp)[i] = static_cast<int16_t>(v);
+        }
+        const bool ok = queue_.push(tmp, out_bytes, next_time_, dur, has_next_time_, disc_);
+        HeapFree(GetProcessHeap(), 0, tmp);
+        if (ok) disc_ = false;
         if (ok && has_next_time_) next_time_ += dur;
         return ok;
     }
@@ -1211,6 +1264,7 @@ private:
         pending_.clear();
         next_time_ = 0;
         has_next_time_ = false;
+        more_ = disc_ = false;
         err_logged_ = 0;
     }
 
@@ -1233,6 +1287,9 @@ private:
     FrameQueue queue_;
     LONGLONG next_time_ = 0;
     bool has_next_time_ = false;
+    bool more_ = false;        // the queue was full: pending_ still has whole frames
+    bool disc_ = false;        // the next frame is the first after a gap
+    uint8_t core_asc_[2]{};    // what dec_ was made for
 };
 
 template <typename T, const char* Tag>
@@ -1242,13 +1299,15 @@ public:
         if (!ppv) return E_POINTER;
         if (same_guid(riid, kIidUnknown) || same_guid(riid, kIidClassFactory)) {
             *ppv = static_cast<IClassFactory*>(this);
+            AddRef();
             return S_OK;
         }
         *ppv = nullptr;
         return E_NOINTERFACE;
     }
-    ULONG STDMETHODCALLTYPE AddRef() override { return 2; }
-    ULONG STDMETHODCALLTYPE Release() override { return 1; }
+    // The object is static; a reference to it only keeps the DLL loaded (DllCanUnloadNow).
+    ULONG STDMETHODCALLTYPE AddRef() override { return InterlockedIncrement(&g_objects), 2; }
+    ULONG STDMETHODCALLTYPE Release() override { return InterlockedDecrement(&g_objects), 1; }
     HRESULT STDMETHODCALLTYPE CreateInstance(IUnknown* outer, REFIID riid, void** ppv) override {
         if (!ppv) return E_POINTER;
         *ppv = nullptr;

@@ -1145,7 +1145,7 @@ static void ps_decorrelate(ps_info *ps, qmf_t X_left[38][64], qmf_t X_right[38][
             ps->P_prev[bk] = nrg;
 
             /* calculate transient ratio */
-            if (MUL_C(P_SmoothPeakDecayDiffNrg, gamma) <= nrg)
+            if (MUL_C(P_SmoothPeakDecayDiffNrg, gamma) <= nrg || MUL_C(P_SmoothPeakDecayDiffNrg, gamma) == 0)
             {
                 G_TransientRatio[n][bk] = REAL_CONST(1.0);
             } else {

@@ -156,7 +156,7 @@ static INLINE void ComplexMult(real_t *y1, real_t *y2,
 }
 #endif
 
-#elif defined(__GNUC__) && defined (__arm__)
+#elif defined(__GNUC__) && defined (__arm__) && !defined(_WIN32)
 
 /* taken from MAD */
 static INLINE real_t arm_mul(real_t x, real_t y, unsigned int SCALEBITS)

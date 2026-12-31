@@ -433,3 +433,31 @@ Photos. On the Pixel: the films of the table, and playing that of 1920x1080 to i
 compared roughly; in the virtual machine they are right. The tests `filming` and `filming32` make films with Media Foundation's writer, 1920x1080 and
 1000x600, and read them back: each piece is that of its picture, at its time, also with gaps between the rows; and a film by Windows' encoder.
 Not tried: other phones, hours of recording, whether sound and pictures are exactly together.
+
+## 17. AAC sound: `pntaac.dll` (0.7.10)
+
+Voice Recorder could neither save its `.m4a` files nor play them. [reported by the contributor of pull request 38, on a Nubia NX769J] `pntaac.dll`
+(`driver/aac`) has two transforms for Media Foundation, written for this project; the decoding itself is done by FAAD2 2.11.4. Nothing in it is taken
+from Microsoft's `MSAudDecMFT.dll`, and that file is neither changed nor loaded by it.
+
+**What is registered** (`registry.cpp`), for 64-bit programs and below `Classes\WowAA32Node` for 32-bit ones:
+
+| Class | What it is | What is done |
+|---|---|---|
+| `{8C6D1E2A-4F3B-4A79-9E51-2D7A0C8B6E41}` | our decoder, AAC to PCM or float | a class of our own, named by `Transforms\Preferred`, so that it is the first one. Microsoft's decoder `{32D186A7-…}` stays registered and comes second |
+| `{BBA922ED-0AB7-40A7-9E69-495984866A23}` | the ReMuxer, between AAC with ADTS headers and raw AAC as in `.m4a` | **this is Microsoft's class, and ours stands in its place**: `InprocServer32` names `pntaac.dll`. The writer of `.m4a` files asks for this class only. The project's owner decided so in pull request 38 |
+
+The values are in memory only, and only while the file is on the drive. On a drive that had run with `pntaac.dll`, Microsoft's path was back at the next start
+without it, and the journal had no trace of ours. [measured, 64 and 32 bit]
+
+**What it can do.** AAC-LC, HE-AAC and HE-AAC v2, mono to 5.1, ADTS or raw. The decoder works with whole numbers and gives 16 bit; the float output is
+made from these. Sounds of 5.1 channels come in Windows' order. A frame that is broken is left out, and the next one is tried.
+
+**Two changes in FAAD2** ([THIRD-PARTY.md](../../THIRD-PARTY.md)). On ARM32, Windows' compilers put a check before each division, and a divisor of 0 ends the
+program (`c0000094`). FAAD2's detector of sudden sounds in HE-AAC v2 could divide by 0 after a damaged frame. [measured: a 32-bit program ended; on ARM64 the
+same division gives 0] The divisor is now checked, and ARM32 for Windows uses FAAD2's portable C instead of its assembler, as ARM64 does.
+
+**What was tried.** [measured, virtual machine] The tests `aac` and `aac32`: a tone of our own as ADTS to PCM and to float, through the ReMuxer to raw AAC and
+back, a `.m4a` file made by Media Foundation's writer and read back, and broken input, with buffers that end at a page nobody may read. For a minute each,
+24,294 transforms (64 bit) and 9,502 in two runs (32 bit) got broken input: no fault, no buffer left locked. Not tried: Voice Recorder itself, because Windows on the test drive
+stops at its first setup pages. The contributor recorded, saved and played with it on the Nubia, with an earlier state of this code.
