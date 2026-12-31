@@ -1994,6 +1994,13 @@ static void mount_all() {
         if (const RegValue* v = reg_value(*maps, u"Start"); v && v->data.size() == 4 && v->data[0] == 4)
             set_dword(*maps, u"Start", 3);
     }
+    // 2b. XNA / WP7-WP8 games (Microsoft.Xna.Framework.Media.MediaPlayer -> ZMediaLib_Client)
+    // require MEDIADATASVC (ARM32 MediaDataService.dll, WOW64=1) to be demand-start (3);
+    // full.toml disabled it (4) before ARM32 was ready.
+    if (RegNode* mds = reg_child(services, u"MEDIADATASVC")) {
+        if (const RegValue* v = reg_value(*mds, u"Start"); v && v->data.size() == 4 && v->data[0] == 4)
+            set_dword(*mds, u"Start", 3);
+    }
     // 3. Tips (WhatsNew.Store.exe) and Settings -> System -> About (phoneinfo.dll) query DeviceTargetingInfo.
     // The phone's own maker, model and firmware from Android's properties, preserving any user-customized PhoneFriendlyName.
     // Every process does this for itself at its start, so only what stays the same while the phone is on may be used here.

@@ -310,8 +310,8 @@ SAM 的内容由微软的 DLL 生成，不是手写：
 |---|---|
 | 自动启动 | 24：RpcSs、RpcEptMapper、DcomLaunch、Power、Dnscache、nsi、SystemEventsBroker、AccountProvSvc、ProfSvc、UserManager、StorageSvc、LaunchAppSvc、BrokerInfrastructure、CoreMessagingRegistrar、TaskSchedulerSvc、pacmanservice、execmanservice、InputService、CryptSvc、FontCache、BFE、MpsSvc、PhoneSvc、powernotif（内核回答电池的询问，状态栏需要它） |
 | 驱动改为按需 | 55 |
-| 其它服务改为按需 | Schedule、SamSs、音频 3 个、Dhcp、NlaSvc、DusmSvc、JITCache、CDPSvc、WLID2MSA |
-| 禁用 | 电话与无线（不含 PhoneSvc）、蓝牙、遥测与崩溃上报、selfhost 调试、系统更新、文件共享与 IPsec、Hyper-V 客户机服务；MediaDataSvc（ARM32，就绪后删掉该规则）、NetSetupSvc、WSearch。共 51 个（`report.json`） |
+| 其它服务改为按需 | Schedule、SamSs、音频 3 个、Dhcp、NlaSvc、DusmSvc、JITCache、CDPSvc、WLID2MSA、MediaDataSvc |
+| 禁用 | 电话与无线（不含 PhoneSvc）、蓝牙、遥测与崩溃上报、selfhost 调试、系统更新、文件共享与 IPsec、Hyper-V 客户机服务；NetSetupSvc、WSearch。共 48 个（`report.json`） |
 | 不再禁用 | BFE、MpsSvc：登记 AppX 包时部署引擎要写防火墙规则（规则不作用于套接字，见 `06-provisioning.md` 第 8 节）。PhoneSvc：oobe 的许可页无限等待只有它发布的状态（同上，7.1） |
 | 去掉的依赖（nsiproxy、Afd、Tdx、Tcpip） | 17 处：都是由 PocketNT 代替的驱动。nsi 和 BFE 是真正的服务，对它们的依赖保留原样 |
 | `TriggerInfo` | 只留下类型 6（RPC 接口，76 个触发器）；去掉 93 个触发器，分属 54 个服务（类型 7 即 WNF 68 个，还没有试过） |
@@ -332,7 +332,7 @@ SAM 的内容由微软的 DLL 生成，不是手写：
 - **`Winlogon\Shell` = `coreshellhost.exe`，这个文件不在任何包里**；`MPAP_zStartApp_001` 指向的 `microsoft.windows.zstartapp` 清单也没有。真正的 Start 是 ARM64 的 `Programs\Start\starthost.exe` + `startmenu.dll`（见 `03-shell.md`）。
 - **`kernel32.dll`、`advapi32.dll`、`shell32.dll` 等不在 System32**，只在 `System32\forwarders`（17 个，微软的包里仅 ARM64；ARM32 的由我们补上，见第 1 节）。30 个 KnownDLLs 中有 10 个在 System32 没有文件，建立 `\KnownDlls` 时要允许缺失。
 - `Wow64\arm` 的默认值是 `wowarmhw.dll`（确认了 `04-arm32.md` 中的推断）。
-- `MediaDataSvc` 是 ARM32 服务：`WOW64=1`，DLL 只在 SysArm32，目前禁用（第 7 节）。
+- `MediaDataSvc` 是 ARM32 服务：`WOW64=1`，DLL 只在 SysArm32。它的包里是自动启动，这里改为按需（第 7 节）。
 - `HKLM\DRIVERS` 是单独的 hive，PocketNT 没有挂载；用户态是否需要未知。
 
 ## 9. 应用注册与首次启动
