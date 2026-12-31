@@ -239,14 +239,20 @@ struct HeapGuard {
 };
 
 void ShmEvent::notify_all() {
-    seq.fetch_add(1, std::memory_order_release);
-    futex(&seq, FUTEX_WAKE, 0x7FFFFFFF);
+    // Dekker store-load ordering with ShmEvent::wait() so we skip FUTEX_WAKE when nobody is parked
+    // without ever losing a wakeup.
+    seq.fetch_add(1, std::memory_order_seq_cst);
+    if (waiters.load(std::memory_order_seq_cst) != 0) futex(&seq, FUTEX_WAKE, 0x7FFFFFFF);
 }
 
 void ShmEvent::wait(u32 seen, u64 ms) {
     timespec ts{static_cast<time_t>(ms / 1000), static_cast<long>(ms % 1000) * 1000000};
-    Waiting w;
-    futex(&seq, FUTEX_WAIT, seen, &ts);
+    waiters.fetch_add(1, std::memory_order_seq_cst);
+    {
+        Waiting w;  // a thread of a process that ends stays in here: the event may be gone by then, with its queue
+        if (seq.load(std::memory_order_seq_cst) == seen) futex(&seq, FUTEX_WAIT, seen, &ts);
+    }
+    waiters.fetch_sub(1, std::memory_order_relaxed);
 }
 
 // ---- memory -------------------------------------------------------------------------------
