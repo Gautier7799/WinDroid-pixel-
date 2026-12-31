@@ -14,16 +14,15 @@ namespace pn {
 
 bool network_allowed_by_os() {
     if (!win32k::session_active()) return true;
-    char kind[16] = {};
-    {
-        win32k::UserGuard g;
-        std::sscanf(phone().network_line, "%15s", kind);
+    const Phone& p = phone();
+    // This path is used for every guest socket operation. Keep it lock-free: the
+    // host updates network_kind whenever Android's default route changes.
+    switch (p.network_kind.load(std::memory_order_acquire)) {
+        case 0: return false;
+        case 1: return p.wifi_os_enabled.load(std::memory_order_acquire);
+        case 2: return p.cellular_os_enabled.load(std::memory_order_acquire);
+        default: return true;
     }
-    if (std::strcmp(kind, "none") == 0) return false;
-    // Both Wi-Fi and cellular depend on Android's host connection; Windows toggles only gate Windows traffic.
-    if (std::strcmp(kind, "wifi") == 0) return phone().wifi_os_enabled.load(std::memory_order_acquire);
-    if (std::strcmp(kind, "cell") == 0) return phone().cellular_os_enabled.load(std::memory_order_acquire);
-    return true;
 }
 
 static void decode_hex_field(const char* hex, char* dst, size_t dst_cap) {
@@ -133,10 +132,16 @@ bool phone_line(const std::string& line) {
             return true;
         }
         case 'N': {
+            char kind[16] = {};
+            std::sscanf(text, "%15s", kind);
+            const u8 transport = std::strcmp(kind, "wifi") == 0 ? 1u
+                : std::strcmp(kind, "cell") == 0 ? 2u
+                : std::strcmp(kind, "none") == 0 ? 0u : 3u;
             win32k::UserGuard g;
             if (line.size() - 2 >= sizeof p.network_line || std::strcmp(p.network_line, text) == 0) return true;
             wifi_new_network(p.network_line, text);
             std::strcpy(p.network_line, text);
+            p.network_kind.store(transport, std::memory_order_release);
             ++p.network;
             break;
         }
