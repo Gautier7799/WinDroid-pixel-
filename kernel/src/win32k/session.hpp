@@ -115,6 +115,7 @@ struct UserMutex {
 // An event for processes to wait on. Read seq under the lock, then wait without it.
 struct ShmEvent {
     std::atomic<u32> seq{0};
+    std::atomic<u32> waiters{0};
     void notify_all();
     // Until notified after `seen` was read, or the timeout.
     void wait(u32 seen, u64 timeout_ms);

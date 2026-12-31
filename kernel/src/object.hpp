@@ -76,14 +76,16 @@ std::condition_variable& wait_cv();
 std::condition_variable& async_cv();
 bool async_shared();  // whether a wait packet waits for an object of other processes as well (nt/iocp.cpp)
 bool async_port();    // whether a wait packet waits for an ALPC port (nt/iocp.cpp)
+bool async_watches_cell(const ke::Cell* cell);  // whether a wait packet specifically watches this shared cell
 // For waits on objects and on something else at once: while one exists, every change of a
 // signal state also bumps the counter and wakes the futex on it.
 void signal_changed(Object& o);  // the same, for other processes as well if they have the object
 struct ObjectWakeup {
-    explicit ObjectWakeup(std::atomic<u32>* seq);
+    explicit ObjectWakeup(std::atomic<u32>* seq, std::atomic<u32>* waiters = nullptr);
     ~ObjectWakeup();
     ObjectWakeup(const ObjectWakeup&) = delete;
     std::atomic<u32>* seq;
+    std::atomic<u32>* waiters;
 };
 
 // Events, semaphores and mutants. Their state is here or in the cell; both under wait_mutex().

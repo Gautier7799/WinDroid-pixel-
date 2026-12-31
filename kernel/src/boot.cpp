@@ -42,6 +42,13 @@
 #include "nt/sound.hpp"
 #include "win32k/session.hpp"
 
+#if defined(__aarch64__)
+extern "C" {
+extern const char pn_fast_memcpy_start[];
+extern const char pn_fast_memcpy_end[];
+}
+#endif
+
 namespace pn {
 
 BootConfig g_config;
@@ -514,6 +521,49 @@ static void install_inherited(const BootSpec& spec) {
     g_ntdll.ExpInterlockedPopEntrySListResume = pe_export(nb, "ExpInterlockedPopEntrySListResume");
     if (!g_ntdll.LdrInitializeThunk || !g_ntdll.RtlUserThreadStart) fatal("ntdll.dll lacks its entry points");
     bind_syscalls(nb, "ntdll.dll");
+#if defined(__aarch64__)
+    {
+        const u64 mc = pe_export(nb, "memcpy");
+        const u64 mm = pe_export(nb, "memmove");
+        const size_t code_sz = static_cast<size_t>(pn_fast_memcpy_end - pn_fast_memcpy_start);
+        if (mc && mc == mm && code_sz > 0 && code_sz <= kPage &&
+            *gp<u32>(mc) == 0xCB010003u /* sub x3, x0, x1 */ &&
+            *gp<u32>(mc + 4) == 0xEB02007Fu /* cmp x3, x2 */) {
+            void* stub = mmap(nullptr, kPage, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+            if (stub != MAP_FAILED) {
+                std::memcpy(stub, pn_fast_memcpy_start, code_sz);
+                __builtin___clear_cache(static_cast<char*>(stub), static_cast<char*>(stub) + code_sz);
+                if (mprotect(stub, kPage, PROT_READ | PROT_EXEC) == 0) {
+                    const u64 page = mc & ~(u64(kPage) - 1);
+                    const size_t span = ((mc + 16 + kPage - 1) & ~(u64(kPage) - 1)) - page;
+                    // Copy into an anonymous page before restoring PROT_EXEC: Android SELinux
+                    // blocks execmod on dirty file-backed MAP_PRIVATE pages (see vm.cpp detach_from_file).
+                    void* anon = mmap(nullptr, span, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+                    if (anon != MAP_FAILED) {
+                        std::memcpy(anon, gp<void>(page), span);
+                        u32* at = reinterpret_cast<u32*>(static_cast<u8*>(anon) + (mc - page));
+                        at[0] = 0x58000051u;  // ldr x17, [pc, #8]
+                        at[1] = 0xD61F0220u;  // br x17
+                        const u64 target = reinterpret_cast<u64>(stub);
+                        std::memcpy(at + 2, &target, sizeof(target));
+                        __builtin___clear_cache(reinterpret_cast<char*>(at), reinterpret_cast<char*>(at) + 16);
+                        if (mprotect(anon, span, PROT_READ | PROT_EXEC) == 0 &&
+                            mremap(anon, span, span, MREMAP_MAYMOVE | MREMAP_FIXED, gp<void>(page)) != MAP_FAILED) {
+                            PN_INFO("[boot] ntdll memcpy/memmove redirected to fast leaf routine (%zu bytes)", code_sz);
+                        } else {
+                            munmap(anon, span);
+                            munmap(stub, kPage);
+                        }
+                    } else {
+                        munmap(stub, kPage);
+                    }
+                } else {
+                    munmap(stub, kPage);
+                }
+            }
+        }
+    }
+#endif
     csr_init();
     if (!spec.child) files_init(g_config.phone_boot);
     // The folders of the user's profile. Programs expect the shell to have made them.
