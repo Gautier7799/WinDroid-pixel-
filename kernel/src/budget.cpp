@@ -39,8 +39,10 @@ constexpr u64 kSetup = 60000;    // our service: nobody looks, but what it was t
 constexpr u64 kFull = 500;       // a task: a process that was just made counts twice for a moment
 constexpr u64 kIdle = 10000;     // for so long a helper has used no processor time before it is taken for idle
 constexpr u64 kLook = 3000;      // after the end of an app for want of memory, before the next one
-// The phone is short of memory when less than a tenth of it is available; the tenth counts as at least kLeast, at most kEnough:
-constexpr u64 kLeast = 512ull << 20, kEnough = 1536ull << 20;
+// No hard RAM cap: keep suspended apps alive as long as the phone has room, and only reclaim the oldest one when
+// free RAM drops below 5% (at least kLeast), swap is nearly exhausted, or Linux PSI reports sustained full memory stalls.
+constexpr u64 kLeast = 512ull << 20;
+constexpr double kPsiFullTrim = 10.0;
 
 // These help an app for a moment and stay for minutes in case of more. They start anew when they are wanted.
 constexpr const char* kHelpers[] = {"backgroundTaskHost.exe", "smartscreen.exe"};
@@ -241,9 +243,25 @@ bool end_helper() {
 // Android ends whoever is in front, too, and so all of Windows, when a tenth of the swap is left and it needs pages at once. A
 // lot may still be "available" then, up to 30 % where it was measured: files that would have to be read again. So swap that is
 // nearly used up counts as well, but not alone: a phone with much memory may have it so all the time.
+double psi_full_avg10() {
+    char buf[256];
+    const int fd = ::open("/proc/pressure/memory", O_RDONLY | O_CLOEXEC);
+    if (fd < 0) return 0.0;
+    const ssize_t n = ::read(fd, buf, sizeof buf - 1);
+    ::close(fd);
+    if (n <= 0) return 0.0;
+    buf[n] = 0;
+    const char* full = std::strstr(buf, "full ");
+    if (!full) return 0.0;
+    const char* avg = std::strstr(full, "avg10=");
+    return avg ? std::strtod(avg + 6, nullptr) : 0.0;
+}
+
 bool short_of_memory(const PhoneMemory& m) {
     if (!m.total || !m.available) return false;  // it does not say
-    return m.available < std::clamp(m.total / 10, kLeast, kEnough) || (m.swap_free < m.swap / 5 && m.available < m.total / 3);
+    if (m.available < std::max(kLeast, m.total / 20)) return true;
+    if (m.swap && m.swap_free < m.swap / 5 && m.available < m.total / 3) return true;
+    return m.available < m.total / 2 && psi_full_avg10() >= kPsiFullTrim;
 }
 
 // Without a cap: all stay until the phone is short of memory. Then the one suspended the longest time ago goes, and before

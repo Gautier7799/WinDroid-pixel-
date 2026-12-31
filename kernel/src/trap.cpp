@@ -11,6 +11,7 @@
 #include <unistd.h>
 
 #include <cstdio>
+#include <malloc.h>
 #include <string>
 #include <semaphore.h>
 #include <vector>
@@ -28,6 +29,7 @@
 #include "nt/keywatch.hpp"
 #include "syscall.hpp"
 #include "vm.hpp"
+#include "wow/aot.hpp"
 #include "wow/wow.hpp"
 #include "win32k/session.hpp"
 
@@ -754,6 +756,12 @@ void freeze_threads() {
     if (!frozen) return wake_waiters();
     for (auto& th : all)
         if (th.get() != t_self && !stop_thread(*th, lk, 1000)) PN_INFO("[thread] %llu does not stop", (unsigned long long)th->tid);
+    lk.unlock();
+    wow::aot_trim();
+    wow::trim_jit();
+#ifdef M_PURGE
+    mallopt(M_PURGE, 0);
+#endif
 }
 
 static bool current_context(Thread& th, Context& out) {

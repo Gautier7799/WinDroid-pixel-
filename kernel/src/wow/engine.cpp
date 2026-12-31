@@ -572,6 +572,25 @@ void flush_aot() {
     aot_flush();
 }
 
+void trim_jit() {
+    size_t freed = 0;
+    for (int i = 0; i < kCpus; ++i) {
+        Cpu* cpu = g_cpus[i].load(std::memory_order_acquire);
+        if (!cpu) continue;
+        const u64 bit = 1ull << (i % 64);
+        if (g_taken[i / 64].fetch_or(bit, std::memory_order_acquire) & bit) continue;
+        if (!cpu->jit->IsExecuting()) {
+            if (aot_enabled()) {
+                auto rem = cpu->jit->DrainRecordedAotBlocks();
+                if (!rem.empty()) aot_submit_blocks(std::move(rem));
+            }
+            freed += cpu->jit->ReleaseCacheMemory();
+        }
+        g_taken[i / 64].fetch_and(~bit, std::memory_order_release);
+    }
+    if (freed) PN_INFO("[wow64] trimmed %zu MB of JIT code cache on suspend", freed >> 20);
+}
+
 void log_engine() {
     u32 pages = 0;
     for (auto& w : g_code_pages) pages += static_cast<u32>(__builtin_popcountll(w.load()));

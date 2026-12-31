@@ -41,6 +41,9 @@ void aot_submit_blocks(std::vector<Dynarmic::A32::AotBlock>&& blocks);
 // Synchronously flushes any queued AOT blocks to disk (called on process shutdown).
 void aot_flush();
 
+// Drops clean resident pages of mmap'd .aot caches (called when a job is frozen/suspended); transparently re-faulted on resume.
+void aot_trim();
+
 // Standalone offline AOT pre-compiler CLI: `pocketnt --root DIR --aot <system|all|PATH>`.
 int aot_precompile_cli(const std::string& root, const std::string& target);
 

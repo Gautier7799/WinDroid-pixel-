@@ -141,6 +141,11 @@ struct Jit::Impl final {
         current_address_space.ClearCache();
     }
 
+    size_t ReleaseCacheMemory() {
+        ASSERT(!jit_interface->is_executing);
+        return current_address_space.ReleaseCacheMemory();
+    }
+
     void SetAotRecording(bool enable) {
         current_address_space.SetAotRecording(enable);
     }
@@ -289,6 +294,10 @@ std::uint64_t Jit::AotAbiHash() const {
 
 void Jit::ClearCacheNow() {
     impl->ClearCacheNow();
+}
+
+size_t Jit::ReleaseCacheMemory() {
+    return impl->ReleaseCacheMemory();
 }
 
 void Jit::SetAotRecording(bool enable) {
