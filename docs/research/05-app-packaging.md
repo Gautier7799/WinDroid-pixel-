@@ -227,11 +227,18 @@ receives. With it, colours, stride, position, touch coordinates and keys were ch
 later 8192 bytes on a hardware canvas, and 12,288 bytes — 3 pages, 192 px right and 2 rows down — on a single full-frame
 `glTexImage2D`/`glTexSubImage2D`).
 `crates/w10m-screen` now presents through EGL / OpenGL ES 3.0 into the fixed-size 1440×2560 surface (letting the system
-compositor scale it to the view without blurring static frames on resize): texture storage is allocated or orphaned with
-`glTexImage2D(..., NULL)`, pixel data is uploaded in 128-row `glTexSubImage2D` bands for both full-frame and partial updates
+compositor scale it to the view without blurring static frames on resize). There are two ways for the picture to get to the GPU;
+`GL_RENDERER` decides. On virtual and software GPUs (`renderer_uses_banded_upload`; the VM calls itself "ANGLE (Apple, …") texture
+storage is allocated or orphaned with `glTexImage2D(..., NULL)`, pixel data is uploaded in 128-row `glTexSubImage2D` bands for both full-frame and partial updates
 (which stays pixel-exact on the VM [measured]), and a `highp` fragment shader performs the BGRA→RGBX channel swizzle on the GPU
-with `eglSwapInterval(0)` (DWM paces frames via the display clock). When EGL/GLES cannot be set up, it falls back automatically
-to the CPU NEON `ANativeWindow_lock` copy path.
+with `eglSwapInterval(0)` (DWM paces frames via the display clock).
+On the GPU of a phone the CPU writes the picture, with red and blue already swapped (NEON, non-temporal `stnp` stores for whole
+frames), straight into one of three `AHardwareBuffer`s that are textures through `EGLImageKHR`, so that the driver makes no copy
+of its own. A change of half the picture or more goes as a whole into the next buffer; a smaller one goes into the buffer that was
+drawn last, after its native fence has signalled. The fence cannot be left out: without it 89 of 379 frames carried pixels of the
+next one (PowerVR, GPU kept busy) [measured]; a driver that gives none gets a `glFinish` instead. If a buffer cannot be had or
+locked, the banded upload takes over.
+When EGL/GLES cannot be set up, it falls back automatically to the CPU NEON `ANativeWindow_lock` copy path.
 If other code shows the same shift in the virtual machine, suspect a large single GPU upload first.
 
 **The cost of each frame** (virtual machine, 1440×2560, native library compiled for release) [measured]:
@@ -240,13 +247,20 @@ If other code shows the same shift in the virtual machine, suspect a large singl
 |---|---|---|
 | Earlier: `copyPixels` to a Bitmap, then drawn with a software canvas and a colour matrix | 6.3-8.6 ms | The same as on the left, always the whole frame |
 | CPU fallback: `ANativeWindow_lock` with a dirty rectangle, NEON swaps red and blue, only the changed part is copied | 0.7-2.5 ms | 0.06-0.19 ms |
-| Now: EGL/GLES 3.0, 128-row banded `glTexSubImage2D` upload + `highp` shader BGRA→RGBX swizzle | 5.2-6.0 ms (VM) | 0.45 ms (VM) |
+| Now, in the VM: EGL/GLES 3.0, 128-row banded `glTexSubImage2D` upload + `highp` shader BGRA→RGBX swizzle | 5.2-6.0 ms (VM) | 0.45 ms (VM) |
 
 - Waiting for a free buffer in the CPU path takes another 40-50 ms on the test VM because its display is fixed at 20 Hz
   (`dumpsys SurfaceFlinger --latency` reports a period of 50 ms). With `eglSwapInterval(0)`, the GL path does not block on VSync
   and counts submitted frames rather than displayed ones. Changes that come faster than the display are merged into one.
-- On a real phone GPU (e.g. Adreno), the GLES path avoids the CPU BGRA→RGBX copy and `ANativeWindow_lock` buffer wait; VM
-  timings reflect virtualised GPU upload overhead and are not representative of a phone.
+- VM timings reflect virtualised GPU upload overhead and are not representative of a phone. On a Pixel 10 (PowerVR, a test program
+  that draws 60 frames a second with this code) a frame costs the whole process, the driver's threads included, this much CPU time
+  [measured]: whole frame 16.9 ms with the banded upload, 7.3 ms with the `AHardwareBuffer`s; 400×300 changed 5.2 and 3.0 ms. The
+  pixels that come out are the same. On an Adreno 750 the author measured 8.7 and 1.6 ms for a whole frame.
+- The price is memory: each buffer has the size of the picture, 14.7 MB at 1440×2560. The second and third are only allocated
+  when whole frames follow each other, but then stay: 29.5 MB more than the banded upload [measured]. All go with the surface, so
+  also when the app is in the background.
+- In the VM drawing from an `AHardwareBuffer` that has changed takes 4 ms, however little it is [measured], so the banded upload is the
+  better way there.
 - To look at it: `adb shell setprop log.tag.W10M.frames DEBUG`; the log gets a line every 2 seconds.
 
 When the app starts, it always does a complete boot (`--boot`); the program in `files/start` is started in addition to the boot,

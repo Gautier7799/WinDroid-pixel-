@@ -29,9 +29,11 @@ pub fn upload_bands(top: i32, bottom: i32, max_rows: i32) -> impl Iterator<Item 
 
 /// Returns `true` when `GL_RENDERER` identifies a software or virtualized GPU where we must stay on
 /// the 128-row banded `glTexSubImage2D` path instead of `AHardwareBuffer` + `EGLImageKHR`.
+/// "apple" is the silidroid test VM: "ANGLE (Apple, Vulkan 1.4.323 (Apple M4 ...". Its AHardwareBuffers give the right
+/// picture, but drawing from one takes 4 ms however small the change is.
 pub fn renderer_uses_banded_upload(renderer: &str) -> bool {
     let r = renderer.to_ascii_lowercase();
-    ["swiftshader", "llvmpipe", "lavapipe", "virgl", "silidroid", "subzero", "goldfish", "ranchu", "emulator"]
+    ["swiftshader", "llvmpipe", "lavapipe", "virgl", "silidroid", "subzero", "goldfish", "ranchu", "emulator", "apple"]
         .iter()
         .any(|needle| r.contains(needle))
 }
@@ -198,7 +200,6 @@ mod android {
     const EGL_IMAGE_PRESERVED_KHR: EGLint = 0x30D2;
     const EGL_NATIVE_BUFFER_ANDROID: u32 = 0x3140;
     const EGL_SYNC_NATIVE_FENCE_ANDROID: u32 = 0x3144;
-    const EGL_NO_NATIVE_FENCE_FD_ANDROID: i32 = -1;
 
     type EglGetNativeClientBufferFn = unsafe extern "C" fn(*const AHardwareBuffer) -> EGLClientBuffer;
     type EglCreateImageKhrFn = unsafe extern "C" fn(EGLDisplay, EGLContext, u32, EGLClientBuffer, *const EGLint) -> EGLImageKHR;
@@ -243,6 +244,8 @@ mod android {
     const GL_UNPACK_ROW_LENGTH: GLenum = 0x0CF2;
     const GL_UNPACK_ALIGNMENT: GLenum = 0x0CF5;
     const GL_RENDERER: GLenum = 0x1F01;
+    const GL_EXTENSIONS: GLenum = 0x1F03;
+    const GL_NO_ERROR: GLenum = 0;
     const GL_VERTEX_SHADER: GLenum = 0x8B31;
     const GL_FRAGMENT_SHADER: GLenum = 0x8B30;
     const GL_COMPILE_STATUS: GLenum = 0x8B81;
@@ -272,6 +275,8 @@ mod android {
         fn glViewport(x: GLint, y: GLint, width: GLsizei, height: GLsizei);
         fn glDrawArrays(mode: GLenum, first: GLint, count: GLsizei);
         fn glFlush();
+        fn glFinish();
+        fn glGetError() -> GLenum;
         fn glGenVertexArrays(n: GLsizei, arrays: *mut GLuint);
         fn glBindVertexArray(array: GLuint);
         fn glDeleteVertexArrays(n: GLsizei, arrays: *const GLuint);
@@ -320,6 +325,11 @@ void main() {\n\
 
     impl AhbProcs {
         unsafe fn load() -> Option<Self> {
+            // Android's libEGL can have an address for a function that the driver lacks: it would do nothing, without an error.
+            let extensions = glGetString(GL_EXTENSIONS);
+            if extensions.is_null() || !CStr::from_ptr(extensions as *const c_char).to_bytes().split(|&c| c == b' ').any(|e| e == b"GL_OES_EGL_image") {
+                return None;
+            }
             let get_client_buf = eglGetProcAddress(c"eglGetNativeClientBufferANDROID".as_ptr());
             let create_image = eglGetProcAddress(c"eglCreateImageKHR".as_ptr());
             let destroy_image = eglGetProcAddress(c"eglDestroyImageKHR".as_ptr());
@@ -365,7 +375,9 @@ void main() {\n\
         active_prog: GLuint,
         vao: GLuint,
         tex: [GLuint; TEX_RING],
-        tex_ready: [bool; TEX_RING],
+        /// Whether the first texture has a whole picture that did not come through a slot.
+        tex_ready: bool,
+        /// The slot that was drawn last, and its texture.
         tex_idx: usize,
         tex_w: i32,
         tex_h: i32,
@@ -489,7 +501,7 @@ void main() {\n\
                 active_prog: prog_swizzle,
                 vao,
                 tex,
-                tex_ready: [false; TEX_RING],
+                tex_ready: false,
                 tex_idx: 0,
                 tex_w: 0,
                 tex_h: 0,
@@ -508,12 +520,15 @@ void main() {\n\
 
         unsafe fn release_ahb_slots(&mut self) {
             let destroy_image = self.ahb_procs.as_ref().map(|p| p.destroy_image);
-            for slot in &mut self.ahb_slots {
+            for (slot, &tex) in self.ahb_slots.iter_mut().zip(&self.tex) {
                 if slot.fence_fd >= 0 {
                     close(slot.fence_fd);
                     slot.fence_fd = -1;
                 }
                 if slot.img != EGL_NO_IMAGE_KHR {
+                    // The texture would keep the buffer's memory.
+                    glBindTexture(GL_TEXTURE_2D, tex);
+                    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, 0, 0, 0, GL_RGBA, GL_UNSIGNED_BYTE, ptr::null());
                     if let Some(f) = destroy_image {
                         f(self.dpy, slot.img);
                     }
@@ -564,7 +579,13 @@ void main() {\n\
                 return false;
             }
             glBindTexture(GL_TEXTURE_2D, self.tex[i]);
+            glGetError(); // what came before is not the image's
             (procs.image_target_tex)(GL_TEXTURE_2D, img);
+            if glGetError() != GL_NO_ERROR {
+                (procs.destroy_image)(self.dpy, img);
+                AHardwareBuffer_release(buf);
+                return false;
+            }
             self.ahb_slots[i] = AhbSlot {
                 buf,
                 img,
@@ -587,30 +608,32 @@ void main() {\n\
             true
         }
 
-        unsafe fn record_slot_fence(&mut self, idx: usize) {
-            let procs = match self.ahb_procs.as_ref() {
-                Some(p) => p,
-                None => return,
-            };
-            let (Some(create_sync), Some(destroy_sync), Some(dup_fence_fd)) =
-                (procs.create_sync, procs.destroy_sync, procs.dup_fence_fd)
-            else {
-                return;
+        /// A fence that signals when the GPU has done all that it was told so far, or -1.
+        unsafe fn native_fence(&self) -> i32 {
+            let Some(AhbProcs { create_sync: Some(create_sync), destroy_sync: Some(destroy_sync), dup_fence_fd: Some(dup_fence_fd), .. }) = self.ahb_procs else {
+                return -1;
             };
             let sync = create_sync(self.dpy, EGL_SYNC_NATIVE_FENCE_ANDROID, ptr::null());
             if sync == EGL_NO_SYNC_KHR {
-                return;
+                return -1;
             }
             glFlush();
             let fd = dup_fence_fd(self.dpy, sync);
             destroy_sync(self.dpy, sync);
-            if fd != EGL_NO_NATIVE_FENCE_FD_ANDROID && fd >= 0 {
-                let slot = &mut self.ahb_slots[idx];
-                if slot.fence_fd >= 0 {
-                    close(slot.fence_fd);
-                }
-                slot.fence_fd = fd;
+            fd
+        }
+
+        /// The next change may go into the slot that was just drawn: it has to wait until the GPU has read it.
+        unsafe fn record_slot_fence(&mut self, idx: usize) {
+            let fd = self.native_fence();
+            if fd < 0 {
+                glFinish();
             }
+            let slot = &mut self.ahb_slots[idx];
+            if slot.fence_fd >= 0 {
+                close(slot.fence_fd);
+            }
+            slot.fence_fd = fd.max(-1);
         }
 
         unsafe fn upload_ahb(&mut self, from: *const u8, stride: i32, width: i32, height: i32, left: i32, top: i32, right: i32, bottom: i32) -> bool {
@@ -629,6 +652,7 @@ void main() {\n\
                 return true;
             };
 
+            let dirty = Rect { left: l, top: t, right: r, bottom: b };
             let (ul, ut, ur, ub, rect_ptr) = if full_update {
                 let next_idx = if self.ahb_slots[self.tex_idx].valid { (self.tex_idx + 1) % TEX_RING } else { self.tex_idx };
                 if self.ahb_slots[next_idx].buf.is_null() && !self.init_ahb_slot(next_idx, width, height) {
@@ -637,7 +661,7 @@ void main() {\n\
                 self.tex_idx = next_idx;
                 (0, 0, width, height, ptr::null())
             } else {
-                (l, t, r, b, &Rect { left: l, top: t, right: r, bottom: b } as *const Rect)
+                (l, t, r, b, &dirty as *const Rect)
             };
 
             let slot = &mut self.ahb_slots[self.tex_idx];
@@ -705,7 +729,7 @@ void main() {\n\
             let began = std::time::Instant::now();
             if self.tex_w != width || self.tex_h != height {
                 self.tex_idx = 0;
-                self.tex_ready = [false; TEX_RING];
+                self.tex_ready = false;
                 self.tex_w = width;
                 self.tex_h = height;
                 if self.ahb_procs.is_some() {
@@ -720,8 +744,6 @@ void main() {\n\
                     // Fall back permanently to banded GL upload if AHB lock/unlock ever fails.
                     self.release_ahb_slots();
                     self.ahb_procs = None;
-                    self.tex_ready = [false; TEX_RING];
-                    self.tex_idx = 0;
                 }
             }
 
@@ -732,35 +754,21 @@ void main() {\n\
                     self.row_len = rl;
                 }
                 self.use_program(self.prog_swizzle);
-                if !self.tex_ready[self.tex_idx] {
-                    self.tex_idx = 0;
-                    glBindTexture(GL_TEXTURE_2D, self.tex[0]);
+                glBindTexture(GL_TEXTURE_2D, self.tex[0]);
+                let l = left.clamp(0, width);
+                let t = top.clamp(0, height);
+                let r = right.clamp(l, width);
+                let b = bottom.clamp(t, height);
+                let dirty_px = (r - l) as i64 * (b - t) as i64;
+                let total_px = width as i64 * height as i64;
+                if !self.tex_ready || dirty_px * 2 >= total_px {
+                    // Allocate or orphan/ghost texture storage so the GPU does not stall waiting for the prior
+                    // frame, then upload in 128-row bands to stay pixel-exact on the VM (see UPLOAD_BAND_ROWS).
                     glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, width, height, 0, GL_RGBA, GL_UNSIGNED_BYTE, ptr::null());
-                    self.tex_ready[0] = true;
+                    self.tex_ready = true;
                     self.upload_rect(from, stride, 0, 0, width, height);
                 } else {
-                    let l = left.clamp(0, width);
-                    let t = top.clamp(0, height);
-                    let r = right.clamp(l, width);
-                    let b = bottom.clamp(t, height);
-                    if r > l && b > t {
-                        let dirty_px = (r - l) as i64 * (b - t) as i64;
-                        let total_px = width as i64 * height as i64;
-                        if dirty_px * 2 >= total_px {
-                            self.tex_idx = (self.tex_idx + 1) % TEX_RING;
-                            glBindTexture(GL_TEXTURE_2D, self.tex[self.tex_idx]);
-                            if !self.tex_ready[self.tex_idx] {
-                                glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, width, height, 0, GL_RGBA, GL_UNSIGNED_BYTE, ptr::null());
-                                self.tex_ready[self.tex_idx] = true;
-                            }
-                            self.upload_rect(from, stride, 0, 0, width, height);
-                        } else {
-                            glBindTexture(GL_TEXTURE_2D, self.tex[self.tex_idx]);
-                            self.upload_rect(from, stride, l, t, r, b);
-                        }
-                    } else {
-                        glBindTexture(GL_TEXTURE_2D, self.tex[self.tex_idx]);
-                    }
+                    self.upload_rect(from, stride, l, t, r, b);
                 }
             }
 
@@ -899,8 +907,10 @@ mod tests {
         assert!(renderer_uses_banded_upload("virgl (ANGLE)"));
         assert!(renderer_uses_banded_upload("llvmpipe (LLVM 17)"));
         assert!(renderer_uses_banded_upload("Android Emulator OpenGL ES Translator"));
+        assert!(renderer_uses_banded_upload("ANGLE (Apple, Vulkan 1.4.323 (Apple M4 (0x1B000209)), Apple-0.2.2208)"));
         assert!(!renderer_uses_banded_upload("Adreno (TM) 750"));
         assert!(!renderer_uses_banded_upload("Mali-G715"));
+        assert!(!renderer_uses_banded_upload("PowerVR D-Series DXT-48-1536"));
     }
 
     #[test]
