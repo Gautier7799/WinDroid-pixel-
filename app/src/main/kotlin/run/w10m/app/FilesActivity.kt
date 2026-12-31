@@ -91,7 +91,7 @@ class FilesActivity : Activity() {
         session = Session.get(this)
         portal = WebPortal.get(this)
         look = Look(this)
-        window.setBackgroundDrawable(ColorDrawable(look.chrome))
+        window.setBackgroundDrawable(ColorDrawable(Color.BLACK))
 
         val body = look.column().apply {
             setBackgroundColor(look.back)
@@ -103,26 +103,10 @@ class FilesActivity : Activity() {
             addView(buildListArea(), LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f))
             addView(buildCommandBar())
         }
-        val foot = buildFoot()
-        val root = look.column().apply {
-            setBackgroundColor(look.chrome)
-            addView(body, LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f))
-            addView(foot, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
-            setOnApplyWindowInsetsListener { _, insets ->
-                val bars = insets.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout() or WindowInsets.Type.ime())
-                body.setPadding(bars.left, bars.top, bars.right, 0)
-                foot.setPadding(bars.left + epx(12), 0, bars.right + epx(12), bars.bottom)
-                insets
-            }
+        Stage(this, look, body, ::handleBack, { openWindows(startScreen = true) }, { toggleFilter(true) }).apply {
+            open()
+            if (savedInstanceState == null) arrive()
         }
-        setContentView(root)
-        Look.bars(this)
-        Look.dress(this, look.colors.light)
-        window.insetsController?.apply {
-            systemBarsBehavior = WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
-            hide(WindowInsets.Type.navigationBars())
-        }
-
         if (Build.VERSION.SDK_INT >= 33) {
             onBackInvokedDispatcher.registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_DEFAULT, ::handleBack)
         }
@@ -140,6 +124,11 @@ class FilesActivity : Activity() {
                 refreshList()
             }
         }
+    }
+
+    override fun finish() {
+        super.finish()
+        atOnce()
     }
 
     override fun onSaveInstanceState(out: Bundle) {
@@ -191,6 +180,7 @@ class FilesActivity : Activity() {
             session.link?.key(0x5B, false)
         }
         startActivity(Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT))
+        atOnce()
         finish()
     }
 
@@ -404,17 +394,9 @@ class FilesActivity : Activity() {
         cmd(R.drawable.ic_folder_add, R.string.files_cmd_folder, ::startImportFolder)
         cmd(R.drawable.ic_package, R.string.files_cmd_install) {
             startActivity(Intent(this@FilesActivity, InstallActivity::class.java))
+            atOnce()
         }
         cmd(R.drawable.ic_more, R.string.more, ::showMoreMenu)
-    }
-
-    private fun buildFoot(): View = look.row().apply {
-        setBackgroundColor(look.foot)
-        val color = if (look.colors.light) look.fore else look.part(0.75f)
-        fun cell(what: View) = addView(what, LinearLayout.LayoutParams(0, epx(48), 1f))
-        cell(look.iconButton(R.drawable.ic_back, R.string.back, color, ::handleBack))
-        cell(look.iconButton(R.drawable.ic_tiles, R.string.key_start, color) { openWindows(startScreen = true) })
-        cell(View(context))
     }
 
     private fun hairline() = View(this).apply {

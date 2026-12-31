@@ -163,6 +163,10 @@
     <string name="more">More</string>
     <string name="back">Back</string>
     <string name="key_start">Start screen</string>
+    <string name="key_search">Search</string>
+    <string name="settings_find">Find a setting</string>
+    <string name="settings_found">Search results</string>
+    <string name="settings_found_none">No results for %1$s</string>
     <string name="settings_section_update">App update</string>
     <string name="settings_section_image">Windows image</string>
     <string name="settings_auto_update">Check for updates automatically</string>

@@ -13,6 +13,10 @@ Versions before 0.7.3 were never published; they are listed so that the numbers 
 - **No more black screen for a second or two** in Word, Camera and other apps when the GPU draws apps.
 - **Missing text is back**: Excel's column letters and lower row numbers, and in some environments Word's text and some icons.
 - **Windows no longer stays black after an update** that was installed while it was running.
+- **WinDroid's settings look like a page of Windows**: the same place and size, the same status bar, and Windows' three keys below, with a search
+  for settings. The keys can be swiped away and back, and Windows' own follow.
+- **The settings' gear is in Windows' bar now**, to the right of the search key. It shows itself for 5 seconds at the start; later, tap its place and
+  it is there for 3 seconds. It comes and goes with the bar.
 
 ## 0.7.9
 

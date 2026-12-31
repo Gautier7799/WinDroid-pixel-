@@ -46,12 +46,12 @@ State of 0.7.10. "Tested" means virtual machines with Android 12 and 16 unless a
 - Settings → System → About → More info shows meaningless characters for MEID and IMEI: there is no modem to ask.
 - File Explorer lists the marks of downloaded or shared files (`….jpg:Zone.Identifier`) as files of their own.
 - Browser+ and native Microsoft Edge (EdgeHTML 15 / 15254) are as old as this Windows: modern web sites using newer JS/CSS features may render imperfectly or show grey squares for small icons.
-- Windows' built-in Device Portal (`WebManagement.exe`) relies on the kernel-mode `http.sys` driver and is not started; use WinDroid's built-in **Web Device Portal** (in **Menu** or **File Transfer**) instead for LAN/localhost file transfer and app sideloading.
+- Windows' built-in Device Portal (`WebManagement.exe`) relies on the kernel-mode `http.sys` driver and is not started; use WinDroid's built-in **Web Device Portal** (in **Settings → Files & Windows Apps** or **File Transfer**) instead for LAN/localhost file transfer and app sideloading.
 - SmartScreen of this Windows sends the addresses of opened web pages to Microsoft and has no switch.
 - Every installation has the same machine identity and the same boot key for its account database.
 
 ## Reporting
 
-Use the [bug form](../../issues/new?template=bug.yml). The log is in the app under *Menu → Logs*; it can hold names of files and
+Use the [bug form](../../issues/new?template=bug.yml). The log is in the app under *Settings → Logs*; it can hold names of files and
 apps, so look through it before you attach it. Wishes have [a form of their own](../../issues/new?template=feature.yml); questions
 go to [Discussions](../../discussions/categories/q-a).

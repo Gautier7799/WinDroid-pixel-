@@ -10,7 +10,6 @@ import android.content.res.Configuration
 import android.content.res.ColorStateList
 import android.graphics.Color
 import android.graphics.Typeface
-import android.graphics.drawable.ColorDrawable
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -31,7 +30,7 @@ import android.widget.TextView
 import android.widget.Toast
 import android.window.OnBackInvokedDispatcher
 
-/** The screen of Windows; before it is there, how far it is; and the Menu button over both. */
+/** The screen of Windows; before it is there, how far it is; and the button for the settings over both. */
 class MainActivity : Activity() {
     private lateinit var session: Session
     private lateinit var updater: AppUpdater
@@ -43,7 +42,10 @@ class MainActivity : Activity() {
     /** Cover any remaining frame from a previous session until Windows paints its first one. */
     private lateinit var black: View
     private lateinit var guide: Guide
+
+    /** The settings' button at the top, where Windows is not there, and that beside Windows' keys. */
     private lateinit var menu: ImageView
+    private lateinit var gear: Gear
     private lateinit var fpsBadge: TextView
     private lateinit var look: Look
     @Volatile private var hudFrames = 0
@@ -68,7 +70,8 @@ class MainActivity : Activity() {
                 insets
             }
         }
-        screen.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> placeMenu() }
+        // Not at once: Android forgets a view that gets another size while the others are being placed.
+        screen.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> root.post(::placeMenu) }
         setContentView(root)
         pages()
         window.insetsController?.systemBarsBehavior = WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
@@ -84,6 +87,8 @@ class MainActivity : Activity() {
         screen.onTouch = { ms, fingers ->
             if (session.state == Session.State.Running) session.link?.touch(ms, fingers)
         }
+        screen.onPull = { from -> if (from * look.shape.width <= Keys.HIGH * look.shape.unit) session.keys.swiped() }
+        session.onKeys = ::placeMenu
         session.onNewFrame = { f, part ->
             screen.show(f, part)
             if (session.windows.showFps) countHudFrame()
@@ -122,10 +127,12 @@ class MainActivity : Activity() {
     private fun pages() {
         look = Look(this)
         root.removeViews(1, root.childCount - 1)
+        val seen = ::gear.isInitialized && gear.known
         panel = Panel(this, look, session, ::pick) { settings(SettingsActivity.LOGS) }
         black = View(this).apply { setBackgroundColor(Color.BLACK) }
         guide = Guide(this, look, session.windows.limit, start = { session.start() }, despite = { session.startDespite() })
         menu = look.iconButton(R.drawable.ic_settings, R.string.menu) { settings(null) }
+        gear = Gear(this, look, screen) { settings(null) }.apply { known = seen }
         fpsBadge = TextView(this).apply {
             typeface = Typeface.MONOSPACE
             textSize = 11f
@@ -140,21 +147,26 @@ class MainActivity : Activity() {
         root.addView(guide, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
         root.addView(fpsBadge, FrameLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT, Gravity.TOP or Gravity.START))
         root.addView(menu, FrameLayout.LayoutParams(look.epx(48), look.epx(48), Gravity.TOP or Gravity.END))
+        root.addView(gear, FrameLayout.LayoutParams(0, 0))
         root.requestApplyInsets()
         Look.bars(this)
         updateFpsHud()
     }
 
-    private fun settings(page: String?) =
+    private fun settings(page: String?) {
         startActivity(Intent(this, SettingsActivity::class.java).putExtra(SettingsActivity.FROM_WINDOWS, true).putExtra(SettingsActivity.PAGE, page))
+        atOnce()
+    }
 
     /** Android's bar at the top, or what the camera takes of the screen there. */
     private var bars = 0
 
-    /** Beside Windows, where the phone's screen is longer than that of Windows; over it, and hardly to be seen, where it is not. */
+    /**
+     * Over the app's own pages the settings' button is at the top. With Windows it is one of the keys at the foot, and comes and goes with
+     * them. Only as long as Windows has not shown any, though it is on for a while, it is at the top as well: something may be wrong then.
+     */
     private fun placeMenu() {
         val windows = session.state == Session.State.Running
-        val onBlack = black.visibility == View.VISIBLE
         val top = if (session.belowBars) bars else 0
         if (viewport.paddingTop != top) viewport.setPadding(0, top, 0, 0)
         val free = (root.height - top - screen.height) / 2
@@ -163,11 +175,15 @@ class MainActivity : Activity() {
         val menuY = (if (!windows) bars else top + (if (beside) maxOf((free - look.epx(48)) / 2, minOf(bars - top, free - look.epx(48))) else 0)).toFloat()
         menu.translationY = menuY
         fpsBadge.translationY = menuY
-        // It is white on black there, whatever Windows' colours are: what is beside Windows' screen is black.
-        menu.imageTintList = ColorStateList.valueOf(if (onBlack) Color.WHITE else if (!windows) look.fore else if (beside) 0xBFFFFFFF.toInt() else Color.WHITE)
-        menu.background = look.pressed(ColorDrawable(if (windows && !beside) 0x66000000 else 0), if (windows || onBlack) 0x33FFFFFF else look.part(0.2f))
-        menu.alpha = if (windows && !beside) 0.5f else 1f
+        menu.imageTintList = ColorStateList.valueOf(if (windows) Color.WHITE else look.fore)
+        root.removeCallbacks(waited)
+        val wait = session.keysMissing()
+        if (windows && wait > 0) root.postDelayed(waited, wait)
+        menu.visibility = if (if (windows) wait == 0L else session.state != Session.State.Closing && black.visibility != View.VISIBLE) View.VISIBLE else View.GONE
+        gear.follow(if (windows) session.keys.place else null, never = session.keys.last == null)
     }
+
+    private val waited = Runnable { placeMenu() }
 
     /** The picture has its surface. Android takes it away when nothing of the page is to be seen any more, not for a question over it. */
     private var surfaceReady = false
@@ -190,6 +206,7 @@ class MainActivity : Activity() {
     override fun onPause() {
         super.onPause()
         resumed = false
+        gear.hide()
         updater.onActivityPaused(this)
         updateSensors()
     }
@@ -392,6 +409,7 @@ class MainActivity : Activity() {
             session.page = null
             session.onState = {}
             session.onNewColors = {}
+            session.onKeys = {}
             session.sensors.foreground(false)
             session.onSoundHint = {}
             session.camera.onAsk = {}
@@ -424,7 +442,6 @@ class MainActivity : Activity() {
         if (boot) root.postDelayed(late, 3000)
         panel.visibility = if (fullscreen) View.GONE else View.VISIBLE
         if (!fullscreen) panel.show(s)
-        menu.visibility = if (closing) View.GONE else View.VISIBLE
         Look.dress(this, light = look.colors.light && !fullscreen)
         if (fullscreen || s == Session.State.Starting) screen.setResolution(session.sessionWidth, session.sessionHeight)
         window.insetsController?.apply { if (fullscreen) hide(WindowInsets.Type.systemBars()) else show(WindowInsets.Type.systemBars()) }

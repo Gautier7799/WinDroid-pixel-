@@ -90,7 +90,7 @@ class InstallActivity : Activity() {
         super.onCreate(savedInstanceState)
         session = Session.get(this)
         look = Look(this)
-        window.setBackgroundDrawable(ColorDrawable(look.chrome))
+        window.setBackgroundDrawable(ColorDrawable(Color.BLACK))
 
         busyBar = Bar(this, look).apply { visibility = View.GONE }
         contentHost = look.column().apply {
@@ -104,30 +104,20 @@ class InstallActivity : Activity() {
                 addView(busyBar, FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
             }, LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f))
         }
-        val foot = buildFoot()
-        val root = look.column().apply {
-            setBackgroundColor(look.chrome)
-            addView(body, LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f))
-            addView(foot, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
-            setOnApplyWindowInsetsListener { _, insets ->
-                val bars = insets.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout())
-                body.setPadding(bars.left, bars.top, bars.right, 0)
-                foot.setPadding(bars.left + epx(12), 0, bars.right + epx(12), bars.bottom)
-                insets
-            }
-        }
-        setContentView(root)
-        Look.bars(this)
-        Look.dress(this, look.colors.light)
-        window.insetsController?.apply {
-            systemBarsBehavior = WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
-            hide(WindowInsets.Type.navigationBars())
+        Stage(this, look, body, ::finish, { openWindows(startScreen = true) }, ::searchSettings).apply {
+            open()
+            if (savedInstanceState == null) arrive()
         }
         if (Build.VERSION.SDK_INT >= 33) {
             onBackInvokedDispatcher.registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_DEFAULT, ::finish)
         }
 
         handleIncomingIntent(intent)
+    }
+
+    override fun finish() {
+        super.finish()
+        atOnce()
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -167,13 +157,10 @@ class InstallActivity : Activity() {
         addView(headerTitle, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f).apply { marginStart = epx(11) })
     }
 
-    private fun buildFoot(): View = look.row().apply {
-        setBackgroundColor(look.foot)
-        val color = if (look.colors.light) look.fore else look.part(0.75f)
-        fun cell(what: View) = addView(what, LinearLayout.LayoutParams(0, epx(48), 1f))
-        cell(look.iconButton(R.drawable.ic_back, R.string.back, color, ::finish))
-        cell(look.iconButton(R.drawable.ic_tiles, R.string.key_start, color) { openWindows(startScreen = true) })
-        cell(View(context))
+    /** This page has nothing to search in; the settings, to which it belongs, have. */
+    private fun searchSettings() {
+        startActivity(Intent(this, SettingsActivity::class.java).putExtra(SettingsActivity.PAGE, SettingsActivity.SEARCH))
+        atOnce()
     }
 
     private fun stylePrimaryButton(button: Button, enabled: Boolean) {
@@ -326,6 +313,7 @@ class InstallActivity : Activity() {
 
         val browse = look.link(R.string.installer_browse_files) {
             startActivity(Intent(this, FilesActivity::class.java))
+            atOnce()
         }
         browseLink = browse
         contentHost.addView(browse, look.own(4))

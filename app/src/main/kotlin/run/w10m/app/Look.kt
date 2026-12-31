@@ -27,6 +27,7 @@ import android.view.View
 import android.view.ViewConfiguration
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
+import android.view.WindowInsets
 import android.view.WindowInsetsController
 import android.view.WindowManager
 import android.view.animation.PathInterpolator
@@ -74,18 +75,24 @@ class Look(private val context: Context, val colors: Colors = Colors.of(context)
     val chrome = if (colors.light) 0xFFF2F2F2.toInt() else 0xFF171717.toInt()
     val band = if (colors.light) 0xFFE6E6E6.toInt() else 0xFF1F1F1F.toInt()
     val foot = if (colors.light) 0xFFCCCCCC.toInt() else Color.BLACK
+    val sheet = if (colors.light) 0xFFF2F2F2.toInt() else 0xFF2B2B2B.toInt()
     val dialog = if (colors.light) 0xFFE6E6E6.toInt() else 0xFF393939.toInt()
 
     /** [fore], with so much of what is behind it to be seen. */
     fun part(of: Float) = fore and 0xFFFFFF or ((of * 255).roundToInt() shl 24)
 
     /**
-     * Windows' unit, of which its screen is 360 wide and 640 high. Windows is shown as large as it fits, and so everything here
-     * is as large as it is there. Android's own unit is another one on most phones.
+     * Windows' screen, and Windows' unit, of which most phones' screens are 360 wide. Windows is shown as large as it fits, and so
+     * everything here is as large as it is there. Android's own unit is another one on most phones.
      */
-    private val unit = context.getSystemService(WindowManager::class.java).maximumWindowMetrics.bounds.run {
-        minOf(minOf(width(), height()) / 360f, maxOf(width(), height()) / 640f)
+    val shape = Session.get(context).shape()
+    private val unit = context.getSystemService(WindowManager::class.java).maximumWindowMetrics.run {
+        val top = if (shape.belowBars) top(windowInsets) else 0
+        shape.unit * minOf(minOf(bounds.width(), bounds.height()) / shape.width.toFloat(), (maxOf(bounds.width(), bounds.height()) - top) / shape.height.toFloat())
     }
+
+    /** How wide Windows' screen is seen. */
+    val wide = epx(shape.width / shape.unit).roundToInt()
 
     fun epx(n: Float) = n * unit
     fun epx(n: Int) = (n * unit).roundToInt()
@@ -101,8 +108,8 @@ class Look(private val context: Context, val colors: Colors = Colors.of(context)
 
     private fun face(f: Face): Typeface = faces[f] ?: load(context, f)?.also { faces[f] = it } ?: Typeface.create(f.android, Typeface.NORMAL).also { borrowed = true }
 
-    /** Whether the pages made with this would look otherwise now: there are other colours, or Windows' fonts have come. */
-    fun old() = Colors.of(context) != colors || borrowed && File(context.filesDir, "$FONTS/${Face.REGULAR.file}").isFile
+    /** Whether the pages made with this would look otherwise now: other colours, another screen, or Windows' fonts have come. */
+    fun old() = Colors.of(context) != colors || Session.get(context).shape() != shape || borrowed && File(context.filesDir, "$FONTS/${Face.REGULAR.file}").isFile
 
     fun text(size: Float = 15f, color: Int = fore, face: Face = Face.REGULAR) = TextView(context).apply {
         setTextSize(TypedValue.COMPLEX_UNIT_PX, epx(size) * resources.configuration.fontScale)
@@ -247,6 +254,10 @@ class Look(private val context: Context, val colors: Colors = Colors.of(context)
                     from.visibility = View.GONE
                 }
             })
+        come(to, deeper)
+    }
+
+    fun come(to: View, deeper: Boolean) {
         to.visibility = View.VISIBLE
         to.alpha = 0f
         to.scaleX = if (deeper) 0.94f else 1.06f
@@ -285,6 +296,18 @@ class Look(private val context: Context, val colors: Colors = Colors.of(context)
         private const val FONTS = "windows/c/Windows/Fonts"
         private const val CHINESE = "msyh.ttc"
         private var chinese: FontFamily? = null
+
+        /** The place that Android's bar and the camera take of the screen at its top, whether the bar is to be seen or not. */
+        fun top(insets: WindowInsets) = insets.getInsetsIgnoringVisibility(WindowInsets.Type.statusBars() or WindowInsets.Type.displayCutout()).top
+
+        /**
+         * Windows' own signs, from its font; null as long as there is none. Its status bar has them.
+         */
+        fun signs(context: Context): Typeface? = signs ?: File(context.filesDir, "$FONTS/segmdl2.ttf").takeIf { it.isFile }?.let { file ->
+            runCatching { Typeface.Builder(file).build() }.getOrNull()?.also { signs = it }
+        }
+
+        private var signs: Typeface? = null
 
         /** The page goes on under Android's bars, on every version alike. */
         fun bars(activity: Activity) {

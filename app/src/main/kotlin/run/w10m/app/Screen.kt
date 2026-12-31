@@ -22,6 +22,9 @@ class Screen(context: Context) : SurfaceView(context), SurfaceHolder.Callback {
     /** Whether the view is there to be drawn on. */
     var onSeen: (Boolean) -> Unit = {}
     var onTouch: (ms: Long, fingers: List<String>) -> Unit = { _, _ -> }
+    /** A finger has begun at the foot of the screen, that far from the lower edge in parts of the width, and moves up. */
+    var onPull: (Float) -> Unit = {}
+    private var began = 0f
 
     private val thread = HandlerThread("screen", Process.THREAD_PRIORITY_DISPLAY).apply { start() }
     private val handler = Handler(thread.looper)
@@ -42,6 +45,7 @@ class Screen(context: Context) : SurfaceView(context), SurfaceHolder.Callback {
         holder.setFormat(PixelFormat.RGBX_8888)
         holder.addCallback(this)
         isFocusable = true
+        defaultFocusHighlightEnabled = false // Android would lay it over all of Windows for who has a keyboard
     }
 
     /** Updates the backing surface and aspect ratio for the active Windows resolution. */
@@ -126,6 +130,8 @@ class Screen(context: Context) : SurfaceView(context), SurfaceHolder.Callback {
             MotionEvent.ACTION_CANCEL -> 'c'
             else -> return true
         }
+        if (e.actionMasked == MotionEvent.ACTION_DOWN) began = e.y
+        if (changed == 'm' && began - e.y > height / 80f) onPull((height - began) / width)
         onTouch(e.eventTime, (0 until minOf(e.pointerCount, 10)).map { i ->
             val state = if (changed == 'c' || i == e.actionIndex) changed else 'm'
             val x = (e.getX(i) * f.width / width).toInt().coerceIn(0, f.width - 1)

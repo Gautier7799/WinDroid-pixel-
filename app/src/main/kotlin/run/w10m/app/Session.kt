@@ -52,6 +52,14 @@ class Session private constructor(private val context: Context) : Link.Listener 
         private set
     fun targetRefreshRate(): Int = windows.effectiveRefreshRate(displayMaxRefreshRate)
 
+    /** The screen of the Windows that is there, or of the next one: the app's own pages have its place and its units. */
+    fun shape(): Shape {
+        val there = state == State.Running || state == State.Starting || state == State.Closing
+        if (there) return Shape(sessionWidth, sessionHeight, belowBars)
+        val (w, h) = targetResolution()
+        return Shape(w, h, windows.nativeResolution && !windows.extendIntoCutout)
+    }
+
     /** The size of Windows' screen from the next start on. The display is asked each time: one that folds has two sizes. */
     fun targetResolution(): Pair<Int, Int> {
         if (!windows.nativeResolution) return WIDTH to HEIGHT
@@ -70,6 +78,8 @@ class Session private constructor(private val context: Context) : Link.Listener 
     var onState: (State) -> Unit = {}
     /** The user has chosen others in Windows. */
     var onNewColors: () -> Unit = {}
+    /** Windows' three keys have come, gone or moved. */
+    var onKeys: () -> Unit = {}
     /** Others who want to know of it: the settings, while they are to be seen. */
     private val watchers = LinkedHashSet<(State) -> Unit>()
     /** On a thread of the link. */
@@ -80,6 +90,16 @@ class Session private constructor(private val context: Context) : Link.Listener 
         private set
 
     private val main = Handler(Looper.getMainLooper())
+    val keys = Keys(main, { frame }) { onKeys() }
+    /** When Windows began to show pictures, until its keys have been seen for the first time; then 0. */
+    private var keyless = 0L
+
+    /** In how many ms it is too long that Windows has shown no keys at all; 0 when it is, -1 when it has shown them. */
+    fun keysMissing(): Long {
+        if (keys.last != null) keyless = 0
+        return if (keyless == 0L) -1 else (keyless + 45_000 - SystemClock.uptimeMillis()).coerceAtLeast(0)
+    }
+
     private var device: Device? = null
     private var sound: Sound? = null
     /** On Sound's thread. */
@@ -577,6 +597,8 @@ class Session private constructor(private val context: Context) : Link.Listener 
         sound?.stop()
         sound = null
         frame = null
+        keys.gone()
+        wanted = null
         showFarewell = false
         settingUp = false
         awake.release()
@@ -596,12 +618,49 @@ class Session private constructor(private val context: Context) : Link.Listener 
         return true
     }
 
+    /**
+     * The app's settings have such keys as well, and the user has swiped those away, or back: Windows' are to follow. Only the shell
+     * can do that, and it does it for a finger. Where Windows itself has hidden them there is nothing to follow.
+     */
+    fun putKeys(away: Boolean) {
+        if (state != State.Running || keys.place == null && !keys.away) return
+        val asked = wanted != null
+        wanted = away
+        if (!asked) follow(3)
+    }
+
+    /** What the user wants of Windows' keys, as long as it is not so. */
+    private var wanted: Boolean? = null
+
+    private fun follow(tries: Int) {
+        val link = link
+        val away = wanted
+        if (link == null || away == null || state != State.Running || tries == 0 || keys.away == away) {
+            wanted = null
+            if (!visible) link?.size(0, 0)
+            return
+        }
+        // Nobody looks at Windows now, and then it does not say what it draws.
+        link.size(sessionWidth, sessionHeight)
+        val unit = shape().unit
+        val x = (sessionWidth / 2 - 56 * unit).toInt() // between two keys
+        val from = if (away) sessionHeight - 24 * unit else sessionHeight - 1f
+        if (away) keys.swiped()
+        for (i in 0..STEPS + 1) main.postDelayed({
+            val y = (from - 150 * unit * minOf(i, STEPS) / STEPS).toInt()
+            link.touch(SystemClock.uptimeMillis(), listOf("0 ${if (i == 0) 'd' else if (i > STEPS) 'u' else 'm'} $x $y"))
+        }, i * 12L)
+        main.postDelayed({ follow(tries - 1) }, 900)
+    }
+
     override fun onFrame(frame: Frame, part: Rect?) {
         val first = this.frame == null
         this.frame = frame
+        keys.drawn(frame, part)
         onNewFrame(frame, part)
         if (first) main.post {
             if (state != State.Starting) return@post
+            keyless = SystemClock.uptimeMillis()
             become(State.Running)
             windows.toStart().forEach { link?.start(it) }
             if (AppInstaller.hasPendingJobs(context)) triggerInstallQueue()
@@ -690,6 +749,9 @@ class Session private constructor(private val context: Context) : Link.Listener 
             val h = (usableH and 3.inv()).coerceIn(MIN_DIMENSION, MAX_DIMENSION)
             return w to h
         }
+
+        /** So many times a finger that is made up moves. */
+        private const val STEPS = 10
 
         /** As long as Windows may take to end, in milliseconds; 21 s were measured. */
         private const val CLOSING = 40_000L

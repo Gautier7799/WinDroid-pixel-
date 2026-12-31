@@ -162,6 +162,10 @@
     <string name="more">更多</string>
     <string name="back">返回</string>
     <string name="key_start">开始屏幕</string>
+    <string name="key_search">搜索</string>
+    <string name="settings_find">查找设置</string>
+    <string name="settings_found">搜索结果</string>
+    <string name="settings_found_none">没有找到“%1$s”的结果</string>
     <string name="settings_section_update">应用更新</string>
     <string name="settings_section_image">Windows 镜像</string>
     <string name="settings_auto_update">自动检查更新</string>

@@ -173,7 +173,7 @@ private fun presentAskDialog(dialog: Dialog, activity: Activity, look: Look, box
             v.setPadding(0, bars.top, 0, bars.bottom)
             insets
         }
-        addView(box, FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT, Gravity.CENTER))
+        addView(box, FrameLayout.LayoutParams(look.wide, WRAP_CONTENT, Gravity.CENTER)) // as wide as Windows' screen
     })
 
     // The bars that the page has hidden stay hidden, and those that are there keep their colour.
