@@ -130,6 +130,23 @@ jobs:
       - name: Kernel
         run: JOBS=$(nproc) kernel/scripts/build.sh
 
+      - name: Signing key
+        env:
+          KEYSTORE: ${{ secrets.ANDROID_KEYSTORE }}
+          PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+        run: |
+          umask 077; mkdir -p build
+          if [ -z "$KEYSTORE" ]; then
+            echo "::error::every build is signed with the project's key: set the ANDROID_KEYSTORE secret (base64 of the keystore) and ANDROID_KEYSTORE_PASSWORD"
+            exit 1
+          fi
+          echo "$KEYSTORE" | base64 --decode > build/debug.keystore
+          {
+            echo "WINDROID_KEYSTORE=$PWD/build/debug.keystore"
+            echo "WINDROID_KEY_ALIAS=debug"
+            echo "WINDROID_KEY_PASSWORD=${PASSWORD:-android}"
+          } >> "$GITHUB_ENV"
+
       - name: App
         env:
           IMAGE_TAG: ${{ needs.detect-image.outputs.image_tag }}
@@ -146,28 +163,32 @@ jobs:
           if unzip -l "$APK" | grep -iE '\.w10p$'; then echo "::error::full windows.w10p pack must not be in CI APK"; exit 1; fi
           echo "APK=$PWD/$APK" >> "$GITHUB_ENV"
 
-      - name: Sign and prepare update manifest
+      - name: Sign and verify
         env:
-          KEYSTORE: ${{ secrets.ANDROID_KEYSTORE }}
-          PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           IMAGE_TAG: ${{ needs.detect-image.outputs.image_tag }}
+          # The certificate of the key this project and iDroid share. A build signed by anything else is a mistake.
+          EXPECTED_SIGNER: 1850eb40444472f9bc6543551455eb0ebd9a07cae22a42f7617d03e180aca007
         run: |
-          umask 077; KEYS="$RUNNER_TEMP/keys"; mkdir -p "$KEYS" out
-          export WINDROID_KEYSTORE="$KEYS/windroid.jks"
-          if [ -n "$KEYSTORE" ]; then
-            echo "$KEYSTORE" | base64 --decode > "$WINDROID_KEYSTORE"; printf '%s' "$PASSWORD" > "$KEYS/password"
-          elif [[ "$GITHUB_REF" == refs/tags/* ]]; then
-            echo "::error::a release needs the project's key (secret ANDROID_KEYSTORE)"; exit 1
-          else
-            echo "::warning::no ANDROID_KEYSTORE secret: signed with a key made for this run"
-            printf 'only-this-run' > "$KEYS/password"; export WINDROID_LINEAGE=none
-            keytool -genkeypair -keystore "$WINDROID_KEYSTORE" -storetype PKCS12 -storepass:file "$KEYS/password" -alias windroid \
-              -keyalg RSA -keysize 2048 -validity 365 -dname "CN=WinDroid test build"
-          fi
+          umask 077; mkdir -p out
+          # Not the lineage of the WinDroid key: this key did not rotate from it.
+          export WINDROID_LINEAGE=none
           NAME=WinDroid-$(git rev-parse --short HEAD)
           [[ "$GITHUB_REF" != refs/tags/* ]] || NAME=WinDroid-${GITHUB_REF_NAME#v}
           scripts/sign_apk.sh "$APK" "out/$NAME.apk"
-          rm -rf "$KEYS"
+          rm -f build/debug.keystore
+          BUILD_TOOLS="$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -n 1)"
+          SIGNER="$("$BUILD_TOOLS/apksigner" verify --min-sdk-version 31 --print-certs "out/$NAME.apk" \
+            | sed -n 's/^Signer #1 certificate SHA-256 digest: //p')"
+          if [ "$SIGNER" != "$EXPECTED_SIGNER" ]; then
+            echo "::error::out/$NAME.apk is signed by $SIGNER, not by the project's key $EXPECTED_SIGNER"
+            exit 1
+          fi
+          {
+            echo "### Signing"
+            echo ""
+            echo "- certificate SHA-256: \`$SIGNER\`"
+            echo "- artifact: \`$NAME.apk\`"
+          } >> "$GITHUB_STEP_SUMMARY"
           (cd out && sha256sum "$NAME.apk" | tee "$NAME.apk.sha256" && ls -l)
 
           if [[ "$GITHUB_REF" == refs/tags/v* ]]; then

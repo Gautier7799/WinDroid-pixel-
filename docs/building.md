@@ -52,10 +52,14 @@ that of `kernel/scripts/vm.sh` say how the device is prepared.
 
 Android takes an update only if it is signed with the key of the version before, so there is one key for the project.
 
-- Gradle signs with the debug key of your computer. That is fine for your own phone, but such a build cannot replace a released one,
-  or the other way round, without uninstalling, which deletes Windows with all its files.
-- `scripts/sign_apk.sh IN.apk OUT.apk` signs with the project's key. The keystore and its password are not in the repository; the
-  script says where it looks for them.
+- Gradle signs with the project's key when it is on your computer (`~/.windroid-signing/windroid.jks`, or the file named by
+  `WINDROID_KEYSTORE`). Without it a release is signed with the debug key: that is fine for your own phone, but such a build cannot
+  replace a released one, or the other way round, without uninstalling, which deletes Windows with all its files.
+- `scripts/sign_apk.sh IN.apk OUT.apk` signs with the same key: `WINDROID_KEYSTORE`, `WINDROID_KEY_PASSWORD` (or
+  `WINDROID_KEYSTORE_PASS`, a file with it) and `WINDROID_KEY_ALIAS`. The key is shared with iDroid; its certificate SHA-256 is
+  `1850eb40444472f9bc6543551455eb0ebd9a07cae22a42f7617d03e180aca007`, and the workflow refuses an APK signed by anything else.
+- The CI takes the key from the secrets `ANDROID_KEYSTORE` (base64 of the keystore) and `ANDROID_KEYSTORE_PASSWORD` (default
+  `android`), and never signs with a key made for the run.
 - `scripts/signing-lineage.bin` is Android's proof of rotation from the key used until 0.7.2 to the present one. It lets old
   installations take new versions, and contains certificates only, no private key.
 - If you publish a changed version, use another application id, name and icon.

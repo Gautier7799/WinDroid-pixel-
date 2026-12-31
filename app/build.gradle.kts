@@ -11,7 +11,7 @@ providers.gradleProperty("w10m.build").orNull?.let { layout.buildDirectory = top
 
 val appVersion = providers.gradleProperty("w10m.versionName").getOrElse("0.8.1")
 // A release has a higher one than its betas, or the app would not offer it to those who have a beta.
-val appVersionCode = providers.gradleProperty("w10m.versionCode").map(String::toInt).getOrElse(28)
+val appVersionCode = providers.gradleProperty("w10m.versionCode").map(String::toInt).getOrElse(29)
 // GitHub Release hosting the matching windows.w10p image and app self-updates for this APK.
 // Bump w10m.imageTag (or the default below) when a release ships a new windows.w10p;
 // keep it pinned to the previous tag for APK/kernel/overlay-only updates so users do not re-download unchanged images.
@@ -51,13 +51,27 @@ android {
         targetCompatibility = JavaVersion.VERSION_21
     }
     buildFeatures { buildConfig = true }
+    // The key this project and iDroid share, when it is on this computer or given by the CI in WINDROID_KEYSTORE.
+    // Without it a release is signed with the debug key, which fits one's own phone and cannot replace a released one.
+    val projectKey = (providers.environmentVariable("WINDROID_KEYSTORE").orNull?.let(::File)
+        ?: File(System.getProperty("user.home"), ".windroid-signing/windroid.jks")).takeIf { it.isFile }
+    val projectKeyPassword = providers.environmentVariable("WINDROID_KEY_PASSWORD").orNull ?: "android"
+    signingConfigs {
+        if (projectKey != null) {
+            create("project") {
+                storeFile = projectKey
+                storePassword = projectKeyPassword
+                keyAlias = providers.environmentVariable("WINDROID_KEY_ALIAS").orNull ?: "debug"
+                keyPassword = projectKeyPassword
+            }
+        }
+    }
     buildTypes {
         release {
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"))
-            // For one's own phone. Releases are signed again with the project's key: scripts/sign_apk.sh.
-            signingConfig = signingConfigs["debug"]
+            signingConfig = signingConfigs.findByName("project") ?: signingConfigs["debug"]
         }
     }
     // The unpacker reads the pack inside of the APK, which works only when it is stored as it is.
