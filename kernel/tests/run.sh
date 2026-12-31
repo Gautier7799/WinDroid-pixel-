@@ -16,7 +16,7 @@ OUT="$HERE/../../work/build/tests/$(basename "$DIR")/out"  # one for each direct
 accept=0
 [ "${1:-}" = --accept ] && accept=1 && shift
 names=("$@")
-[ $# -gt 0 ] || names=(boot app forward trap poplist keyed stack view wait port promise views remote window refresh messages queue touch readers buttons sinks fingers net socks stranger wfp phone nlm wifi motion devquery devices devrace camera movie filming aac consent sound console security acting rights programs loglimit outside sizes trace disk cpu crypt saved position path setting token hive keys regnotify oplock states quirk protect jit transaction link names apps full journal index regrace cells job budget com critical ends leave killed dwm shared m4 quota torn gpu chain cmd32 saved32 io32 trap32 fault32 code32 cache32 threads32 port32 promise32 views32 window32 net32 socks32 crypt32 float32 vector32 crc32 sweep forward32 camera32 movie32 filming32 aac32 tls https https32 arch)
+[ $# -gt 0 ] || names=(boot app forward trap poplist keyed stack view wait port promise views remote window refresh messages queue touch readers buttons sinks fingers net socks stranger wfp phone nlm wifi motion devquery devices devrace camera movie filming aac consent sound console security acting rights programs android loglimit outside sizes trace disk cpu crypt saved position path setting token hive keys regnotify oplock states quirk protect jit transaction link names apps full journal index regrace cells job budget com critical ends leave killed dwm shared m4 quota torn gpu chain cmd32 saved32 io32 trap32 fault32 code32 cache32 frozen32 threads32 port32 promise32 views32 window32 net32 socks32 crypt32 float32 vector32 crc32 sweep forward32 camera32 movie32 filming32 aac32 medialib32 tls https https32 arch)
 journal="$DIR/$WINROOT/Windows/System32/config/POCKETNT.JOURNAL"
 mkdir -p "$OUT" "$WANT"
 
@@ -346,6 +346,8 @@ one() {
         # The list of who is refused a file goes on when the log is full, and ends at 1 MB for all processes. Both are said once.
         programs) has_rights || return
                 run 30 'C:\t\programs.exe'; VARS="POCKETNT_FILES=log" run 30 'C:\t\programs.exe' log ;;
+        android) run 30 --system 'C:\t\android.exe'
+                 "$VM" log | grep -a '\[android\]' | sed -E 's/^<[0-9]+> ([0-9.]+ )?//' ;;
         loglimit) has_rights || return
                   VARS="POCKETNT_LOG_LIMIT=1" run 20 'C:\t\loglimit.exe' 2 100; limits
                   run 60 'C:\t\loglimit.exe' 4 4000; limits ;;
@@ -371,6 +373,8 @@ one() {
                              on_device "rm -f $DIR/$WINROOT/t/made.mp4" ;;
         # AAC sound, and a recording. The file is made by Windows' encoder and read by our decoder.
         aac | aac32) run 60 "C:\\t\\$1.exe"; on_device "rm -f $DIR/$WINROOT/t/aac.m4a" ;;
+        # Windows' media library, which is a 32-bit service that nothing starts before a program asks.
+        medialib32) VARS="POCKETNT_SCREEN_SIZE=1440x2560" run 90 --boot 'C:\t\medialib32.exe' ;;
         camera32) VARS="POCKETNT_CAMERA=pattern" run 30 'C:\t\camera32.exe' ;;
         consent) VARS="POCKETNT_CAMERA=pattern" run 30 'C:\t\consent.exe' ;;
         sound) sound ;;
@@ -411,6 +415,10 @@ one() {
         cache32) VARS="POCKETNT_WOWCACHE=5" run 60 'C:\t\cache32.exe'
                  "$VM" log | grep -aE 'translator [0-9]+: entered' | sed -E 's/.*emptied ([0-9]+) times/\1/' |
                      awk '{n += $1} END {print n " times emptied" > "/dev/stderr"; print (n > 20 ? "emptied often enough" : "HARDLY EVER EMPTIED: " n + 0)}' ;;
+        # An app that is suspended gives back what its translators made, and goes on with new code; here with fewer of them than threads.
+        frozen32) VARS="POCKETNT_WOW_CPUS=2" run 60 'C:\t\frozen32.exe'
+                  "$VM" log | grep -ac 'MB of JIT code cache on suspend' |
+                     awk '{print $1 " times given back" > "/dev/stderr"; print ($1 > 20 ? "given back often enough" : "HARDLY EVER GIVEN BACK: " $1)}' ;;
         # Each asks a 64-bit and a 32-bit server, both with a client that is killed and one that takes all it gets.
         views | views32) run 170 "C:\\t\\$1.exe" ;;
         tls | https32) https "$1" ;;

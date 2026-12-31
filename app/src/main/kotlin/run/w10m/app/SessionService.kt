@@ -43,7 +43,7 @@ class SessionService : Service() {
         private var lastProgressNotifyMs = 0L
 
         private fun notification(context: Context): Notification {
-            val open = PendingIntent.getActivity(context, 0, Intent(context, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
+            val open = PendingIntent.getActivity(context, 0, Home.windows(context), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
             val off = PendingIntent.getService(context, 1, Intent(context, SessionService::class.java).setAction(OFF), PendingIntent.FLAG_IMMUTABLE)
             val b = Notification.Builder(context, CHANNEL).setSmallIcon(R.drawable.ic_tiles).setContentIntent(open).setOngoing(true)
             val session = Session.get(context)

@@ -802,13 +802,12 @@ class InstallActivity : Activity() {
     }
 
     private fun openWindows(startScreen: Boolean = false) {
-        session.stayOff = false
         if (startScreen && session.state == Session.State.Running) {
             session.link?.key(0x5B, true)
             session.link?.key(0x5B, false)
         }
         startActivity(
-            Intent(this, MainActivity::class.java)
+            Home.windows(this)
                 .addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT),
         )
         finish()

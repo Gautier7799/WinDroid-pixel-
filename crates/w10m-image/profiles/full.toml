@@ -165,7 +165,7 @@ reason = "as BootPrep.exe does; profile of LocalSystem"
 [[ours]]
 path = 'Windows\System32\pntd3d.dll' # the kernel and the app look for this name
 source = 'work/build/driver/pntd3d.dll'
-sha256 = 'e3761e16972d515940607a208433f14e0d90aee6759bc5a3babf2aaf84890256'
+sha256 = '87922d5273b84f71b4805e2c35374c386ef5031d97e37d6d7c511536e9086959'
 rights_of = 'Windows\System32\d3d10warp.dll'
 made_by = 'kernel/driver/umd/build.sh'
 reason = "Direct3D 11 driver for the phone's GPU; Start uses it if the user switches it on"
@@ -173,7 +173,7 @@ reason = "Direct3D 11 driver for the phone's GPU; Start uses it if the user swit
 [[ours]]
 path = 'Windows\SysArm32\pntd3d.dll'
 source = 'work/build/driver/arm/pntd3d.dll'
-sha256 = 'd2df73c4909d9bf5d3d82d935b7705c53bb7f42549c9e455942e25e93efdec31'
+sha256 = '18ce3a5f37690e6e8ab704bd6e7bc31b63bdadf49c74b3d0be769285bea1745f'
 rights_of = 'Windows\SysArm32\d3d10warp.dll'
 made_by = 'kernel/driver/umd/build.sh'
 reason = "the same for 32-bit programs: only those that POCKETNT_GPU names use it, and the app names none"
@@ -427,6 +427,11 @@ start = "demand"
 reason = "addresses, data usage, a cache, other devices, accounts of older phones: Start does without, settings may ask"
 
 [[service]]
+names = ["MEDIADATASVC"]
+start = "demand"
+reason = "the media library's, and ARM32: with Microsoft's own value it starts at every boot. ZMediaLib_Client.dll starts it when a program asks, an XNA game for one"
+
+[[service]]
 names = ["RILAdaptation", "WwanSvc", "WlanSvc", "UtkService", "SmsRouter", "MsgSmsTransportSvc", "icssvc", "WiFiConnSvc", "WFDSConMgrSvc", "KeepWiFiOnSvc"]
 start = "disabled"
 reason = "SIM, messages over the modem, Wi-Fi and tethering: there is no such device, Android has them; wifi.toml lets WlanSvc start. Wcmsvc is not here and starts by itself, as Microsoft has it: 64-bit WinHTTP and every WebView ask it for a connection, nobody starts it, and without it no page loads (0 of 4 on demand, 4 of 4 like this). It needs a kernel that knows its WMI event; with an older one it ends with code 4200. PhoneSvc is not here: PhoneOm.dll waits without a limit for the state that only it publishes (WNF 1188063da3bc3875), and with it the licence page of oobe.exe; it runs without a modem"
@@ -460,11 +465,6 @@ reason = "file sharing, IPsec and connection sharing need network drivers: Andro
 names = ["vmicguestinterface", "vmicheartbeat", "vmickvpexchange", "vmicshutdown", "vmictimesync", "vmicvmsession"]
 start = "disabled"
 reason = "guest services of Hyper-V"
-
-[[service]]
-names = ["MEDIADATASVC"]
-start = "disabled"
-reason = "its MediaDataService.dll is ARM32 (docs/research/04-arm32.md): take this rule out when ARM32 works"
 
 [[service]]
 names = ["NetSetupSvc", "WSearch"]
@@ -587,7 +587,7 @@ reason = "with memory at its limit and no app left to end, Windows would let the
 [[ours]]
 path = 'Programs\W10M\setup.exe'
 source = 'work/build/w10m-apps/setup.exe'
-sha256 = '6ad2e47b66cc81142f2c74fc56f416199b0723567b806b9283851aaa2fd4d560'
+sha256 = '74c50d16f93b4f3cbd9b04391a0d5cbabe8ff5318515fb92272d3a2cc3ad89aa'
 made_by = 'apps/build.py setup'
 reason = "the service W10MApps: docs/research/11-apps.md"
 

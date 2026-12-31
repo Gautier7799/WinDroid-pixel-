@@ -190,8 +190,8 @@ class Look(private val context: Context, val colors: Colors = Colors.of(context)
         gravity = Gravity.CENTER_VERTICAL
     }
 
-    /** Two buttons of one width beside each other, or below each other if their words are too long for that. */
-    fun pair(first: Button, second: Button) = object : LinearLayout(context) {
+    /** Two buttons of one width beside each other, or below each other if their words are too long for that. One [alone] is at the right, where one goes on. */
+    fun pair(first: Button, second: Button, alone: Int = Gravity.END) = object : LinearLayout(context) {
         override fun onMeasure(w: Int, h: Int) {
             val shown = listOf(first, second).filter { it.visibility != GONE }
             val half = (MeasureSpec.getSize(w) - epx(4)) / 2
@@ -200,9 +200,8 @@ class Look(private val context: Context, val colors: Colors = Colors.of(context)
             shown.forEachIndexed { i, b ->
                 b.setPadding(epx(8), b.paddingTop, epx(8), b.paddingBottom)
                 (b.layoutParams as LayoutParams).apply {
-                    // One alone has its half, at the right, where one goes on.
                     width = if (beside) half else LayoutParams.MATCH_PARENT
-                    leftMargin = if (!beside) 0 else if (i > 0) epx(4) else if (shown.size == 1) half + epx(4) else 0
+                    leftMargin = if (!beside) 0 else if (i > 0) epx(4) else if (shown.size == 1 && alone == Gravity.END) half + epx(4) else 0
                     topMargin = if (beside || i == 0) 0 else epx(8)
                 }
             }
@@ -328,7 +327,7 @@ class Look(private val context: Context, val colors: Colors = Colors.of(context)
 
 /** Windows' switch, with "On" or "Off" beside it. It can be tapped, or its knob pulled over. */
 @SuppressLint("ViewConstructor")
-class Toggle(context: Context, private val look: Look, title: Int, on: Boolean, turned: (Boolean) -> Unit) : CompoundButton(context) {
+class Toggle(context: Context, private val look: Look, title: CharSequence, on: Boolean, turned: (Boolean) -> Unit) : CompoundButton(context) {
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val slop = ViewConfiguration.get(context).scaledTouchSlop
     private var began = 0f
@@ -351,7 +350,7 @@ class Toggle(context: Context, private val look: Look, title: Int, on: Boolean, 
         gravity = Gravity.CENTER_VERTICAL
         minHeight = look.epx(32)
         setPadding(look.epx(WIDE + 12), 0, look.epx(12), 0)
-        contentDescription = context.getString(title)
+        contentDescription = title
         isChecked = on
         setOnCheckedChangeListener { _, yes -> turned(yes) }
     }
