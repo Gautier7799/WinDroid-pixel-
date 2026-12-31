@@ -427,6 +427,11 @@ start = "demand"
 reason = "addresses, data usage, a cache, other devices, accounts of older phones: Start does without, settings may ask"
 
 [[service]]
+names = ["MEDIADATASVC"]
+start = "demand"
+reason = "the media library's, and ARM32: with Microsoft's own value it starts at every boot. ZMediaLib_Client.dll starts it when a program asks, an XNA game for one"
+
+[[service]]
 names = ["RILAdaptation", "WwanSvc", "WlanSvc", "UtkService", "SmsRouter", "MsgSmsTransportSvc", "icssvc", "WiFiConnSvc", "WFDSConMgrSvc", "KeepWiFiOnSvc"]
 start = "disabled"
 reason = "SIM, messages over the modem, Wi-Fi and tethering: there is no such device, Android has them; wifi.toml lets WlanSvc start. Wcmsvc is not here and starts by itself, as Microsoft has it: 64-bit WinHTTP and every WebView ask it for a connection, nobody starts it, and without it no page loads (0 of 4 on demand, 4 of 4 like this). It needs a kernel that knows its WMI event; with an older one it ends with code 4200. PhoneSvc is not here: PhoneOm.dll waits without a limit for the state that only it publishes (WNF 1188063da3bc3875), and with it the licence page of oobe.exe; it runs without a modem"

@@ -439,8 +439,8 @@ The values come from `02-kernel.md`, section 5 (tried one by one in the virtual 
 |---|---|
 | Started automatically | 24: RpcSs, RpcEptMapper, DcomLaunch, Power, Dnscache, nsi, SystemEventsBroker, AccountProvSvc, ProfSvc, UserManager, StorageSvc, LaunchAppSvc, BrokerInfrastructure, CoreMessagingRegistrar, TaskSchedulerSvc, pacmanservice, execmanservice, InputService, CryptSvc, FontCache, BFE, MpsSvc, PhoneSvc, powernotif (the kernel answers its question about the battery; the status bar needs it) |
 | Drivers changed to on demand | 55 |
-| Other services changed to on demand | Schedule, SamSs, 3 for audio, Dhcp, NlaSvc, DusmSvc, JITCache, CDPSvc, WLID2MSA |
-| Disabled | Telephony and radio (without PhoneSvc), Bluetooth, telemetry and crash reports, selfhost debugging, system updates, file sharing and IPsec, Hyper-V guest services; MediaDataSvc (ARM32; delete this rule once it is ready), NetSetupSvc, WSearch. 51 in all (`report.json`) |
+| Other services changed to on demand | Schedule, SamSs, 3 for audio, Dhcp, NlaSvc, DusmSvc, JITCache, CDPSvc, WLID2MSA, MediaDataSvc |
+| Disabled | Telephony and radio (without PhoneSvc), Bluetooth, telemetry and crash reports, selfhost debugging, system updates, file sharing and IPsec, Hyper-V guest services; NetSetupSvc, WSearch. 48 in all (`report.json`) |
 | No longer disabled | BFE, MpsSvc: the deployment engine writes firewall rules when it registers an AppX package (the rules have no effect on sockets, see `06-provisioning.md`, section 8). PhoneSvc: the licence page of oobe waits forever for a state that only this service publishes (same note, 7.1) |
 | Dependencies removed (nsiproxy, Afd, Tdx, Tcpip) | 17 places: all are drivers that PocketNT replaces. nsi and BFE are real services, and dependencies on them are left as they are |
 | `TriggerInfo` | Only type 6 is kept (RPC interface, 76 triggers); 93 triggers are removed, belonging to 54 services (68 of them are type 7, that is WNF, not tried yet) |
@@ -476,7 +476,7 @@ The values come from `02-kernel.md`, section 5 (tried one by one in the virtual 
   in Microsoft's packages; we add those for ARM32, see section 1). Of the 30 KnownDLLs, 10 have no file in System32, so missing
   ones must be allowed when `\KnownDlls` is created.
 - The default value of `Wow64\arm` is `wowarmhw.dll` (this confirms the inference in `04-arm32.md`).
-- `MediaDataSvc` is an ARM32 service: `WOW64=1`, its DLL is only in SysArm32; it is disabled at present (section 7).
+- `MediaDataSvc` is an ARM32 service: `WOW64=1`, its DLL is only in SysArm32. Its package has it start by itself; it is on demand here (section 7).
 - `HKLM\DRIVERS` is a separate hive, which PocketNT does not mount; whether user mode needs it is unknown.
 
 ## 9. App registration and the first start
