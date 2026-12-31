@@ -1,0 +1,139 @@
+# Builds a Debug APK of the kernel and the app, and keeps it as the run's artifact.
+#
+# Debug builds are signed with the debug key Gradle makes on the runner, which is what makes them easy to try on a
+# phone and impossible to publish: this workflow touches neither the project's key nor its secrets, and never
+# publishes a release. The APK of the APK workflow is the one to install over an existing WinDroid.
+name: APK Debug
+
+on:
+  workflow_dispatch:
+  push:
+    branches: ['work/**']
+    paths-ignore: ['**/*.md', 'docs/**', 'assets/**', '.github/ISSUE_TEMPLATE/**']
+
+concurrency:
+  group: apk-debug-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  NDK_VERSION: 28.2.13676358
+
+jobs:
+  build-debug:
+    runs-on: ubuntu-24.04
+    # A debug build of the kernel and the app takes about 25 minutes on a fast runner; keep headroom for a slow one.
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: 21
+
+      - name: Tools
+        run: |
+          set -euo pipefail
+          sudo apt-get update -q && sudo apt-get install -yq ninja-build jq unzip cmake
+          # GitHub's images carry rustup; a runner that does not gets it here, guarded so GitHub's own runs pay nothing.
+          if ! command -v rustup > /dev/null; then
+            curl -fsSL https://static.rust-lang.org/rustup/dist/x86_64-unknown-linux-gnu/rustup-init -o "$RUNNER_TEMP/rustup-init"
+            chmod +x "$RUNNER_TEMP/rustup-init"
+            "$RUNNER_TEMP/rustup-init" -y --profile minimal --default-toolchain stable
+            echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+          fi
+          export PATH="$HOME/.cargo/bin:$PATH"
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+          rustup target add aarch64-linux-android
+
+      # GitHub's images ship the SDK, but a runner that does not (or one whose SDK lacks this NDK) would fail further on
+      # with a bare "No such file or directory", so the SDK is put where the build expects it either way.
+      - name: Android SDK
+        run: |
+          set -euo pipefail
+          SDK="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
+          if [ ! -x "$SDK/cmdline-tools/latest/bin/sdkmanager" ]; then
+            mkdir -p "$SDK/cmdline-tools"
+            curl -fsSL https://dl.google.com/android/repository/commandlinetools-linux-13114758_latest.zip -o "$RUNNER_TEMP/cmdline-tools.zip"
+            unzip -q "$RUNNER_TEMP/cmdline-tools.zip" -d "$SDK/cmdline-tools"
+            mv "$SDK/cmdline-tools/cmdline-tools" "$SDK/cmdline-tools/latest"
+          fi
+          # The licences come first, through yes, whose SIGPIPE must not fail the step: hence no pipefail for that line.
+          set +o pipefail
+          yes | "$SDK/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$SDK" --licenses > /dev/null
+          set -o pipefail
+          "$SDK/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$SDK" "platform-tools" "ndk;$NDK_VERSION" \
+            "platforms;android-36" "build-tools;36.0.0" > /dev/null
+          {
+            echo "ANDROID_HOME=$SDK"
+            echo "ANDROID_SDK_ROOT=$SDK"
+            echo "ANDROID_NDK_HOME=$SDK/ndk/$NDK_VERSION"
+          } >> "$GITHUB_ENV"
+          ls "$SDK/ndk/$NDK_VERSION" > /dev/null
+
+      # Printed so that a failure can be told from an environment that differs from what the build expects.
+      - name: Runner
+        run: |
+          set -x
+          uname -srm; nproc; df -h / | tail -n1
+          java -version 2>&1 | head -n1
+          cmake --version | head -n1; ninja --version
+          rustc --version; cargo --version
+          ls "$ANDROID_HOME/platforms" "$ANDROID_HOME/build-tools" "$ANDROID_NDK_HOME"
+          git --version; git rev-parse --short HEAD
+
+      - uses: actions/cache@v6
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: deps-${{ hashFiles('crates/*/Cargo.lock', 'app/*.kts', 'app/gradle/wrapper/gradle-wrapper.properties') }}
+
+      - name: Kernel
+        run: JOBS=$(nproc) kernel/scripts/build.sh
+
+      - name: App (debug)
+        run: |
+          cd app
+          ./gradlew --no-daemon assembleDebug \
+            -Pw10m.pack= \
+            -Pw10m.imageRepo="${{ github.repository }}" \
+            -Pw10m.updateRepo="${{ github.repository }}"
+          APK=$(ls build/outputs/apk/debug/*.apk | head -n1)
+          # Never accidentally bundle the full ~670 MB windows.w10p pack in CI APKs.
+          if unzip -l "$APK" | grep -iE '\.w10p$'; then echo "::error::full windows.w10p pack must not be in CI APK"; exit 1; fi
+          echo "APK=$PWD/$APK" >> "$GITHUB_ENV"
+
+      - name: Verify
+        run: |
+          set -euo pipefail
+          BUILD_TOOLS="$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -n 1)"
+          mkdir -p out
+          NAME="WinDroid-debug-$(git rev-parse --short HEAD)"
+          cp "$APK" "out/$NAME.apk"
+          BADGING="$("$BUILD_TOOLS/aapt2" dump badging "out/$NAME.apk")"
+          printf '%s\n' "$BADGING" | sed -n '1,4p'
+          SIGNER="$("$BUILD_TOOLS/apksigner" verify --min-sdk-version 31 --print-certs "out/$NAME.apk" \
+            | sed -n 's/^Signer #1 certificate SHA-256 digest: //p')"
+          [ -n "$SIGNER" ] || { echo "::error::out/$NAME.apk is not signed"; exit 1; }
+          (cd out && sha256sum "$NAME.apk" | tee "$NAME.apk.sha256" && ls -l)
+          {
+            echo "### Debug APK"
+            echo ""
+            echo "- artifact: \`$NAME.apk\`"
+            echo "- $(printf '%s\n' "$BADGING" | sed -n 's/^package: //p' | head -n1)"
+            echo "- certificate SHA-256: \`$SIGNER\` (the debug key of the runner, not the project's)"
+          } >> "$GITHUB_STEP_SUMMARY"
+          echo "NAME=$NAME" >> "$GITHUB_ENV"
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ${{ env.NAME }}
+          path: out/
+          if-no-files-found: error
