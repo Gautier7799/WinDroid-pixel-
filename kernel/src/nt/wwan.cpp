@@ -93,8 +93,6 @@ constexpr u32 kWwanDataClassUmts       = 0x00000004u;
 constexpr u32 kWwanDataClassHsdpa      = 0x00000008u;
 constexpr u32 kWwanDataClassHsupa      = 0x00000010u;
 constexpr u32 kWwanDataClassLte        = 0x00000020u;
-constexpr u32 kWwanSmsCapsPduSend      = 0x00000002u;
-constexpr u32 kWwanSmsCapsPduReceive   = 0x00000001u;
 constexpr u32 kWwanCtrlCapsRegManual   = 0x00000001u;
 constexpr u32 kWwanCtrlCapsHwRadioSw   = 0x00000002u;
 
@@ -130,7 +128,6 @@ struct WwanHub {
     std::condition_variable delivered_cv;
     std::deque<std::vector<u8>> indications;
     u64 delivered_seq = 0;
-    u32 sim_msg_ref = 0;
     bool notify_started = false;
     bool read_notify_waiting = false;
 };
@@ -191,23 +188,6 @@ size_t slot_count() {
     win32k::UserGuard g;
     if (phone().cellular[1].told && phone().cellular[1].sim_present) return 2;
     return 1;
-}
-
-void make_synth_imsi(const CellularState& cs, char (&out)[kSubscriberIdLen]) {
-    std::memset(out, 0, sizeof(out));
-    size_t n = 0;
-    for (size_t i = 0; cs.sim_mccmnc[i] && n < 6; ++i)
-        if (cs.sim_mccmnc[i] >= '0' && cs.sim_mccmnc[i] <= '9') out[n++] = cs.sim_mccmnc[i];
-    if (n == 0) { std::memcpy(out, "45204", 5); n = 5; }
-    while (n < 15) out[n++] = '0';
-}
-
-void make_synth_iccid(size_t slot, const CellularState& cs, char (&out)[kSimIccIdLen]) {
-    std::memset(out, 0, sizeof(out));
-    int mcc = 452;
-    if (cs.sim_mccmnc[0] >= '0' && cs.sim_mccmnc[1] >= '0' && cs.sim_mccmnc[2] >= '0')
-        mcc = (cs.sim_mccmnc[0] - '0') * 100 + (cs.sim_mccmnc[1] - '0') * 10 + (cs.sim_mccmnc[2] - '0');
-    std::snprintf(out, sizeof(out), "8984%03d0000000000%zu", mcc % 1000, slot);
 }
 
 void append_u32(std::vector<u8>& v, u32 val) {
@@ -272,7 +252,7 @@ std::vector<u8> build_indication(u32 status_code, u64 req_id, const std::vector<
     return pkt;
 }
 
-std::vector<u8> build_device_caps_payload(size_t slot) {
+std::vector<u8> build_device_caps_payload(size_t /*slot*/) {
     std::vector<u8> p;
     append_ndis_header(p, 0x80, 1, 0);
     append_u32(p, 0);  // uStatus = WWAN_STATUS_SUCCESS
@@ -285,11 +265,9 @@ std::vector<u8> build_device_caps_payload(size_t slot) {
     append_u32(p, 0x0000003Eu);  // GSM band classes
     append_u32(p, 0u);           // CDMA band classes
     append_wstr(p, kCustomBandClassLen, "");
-    append_u32(p, kWwanSmsCapsPduReceive | kWwanSmsCapsPduSend);
+    append_u32(p, 0u);  // SMS capabilities: no Android SMS transport is connected
     append_u32(p, kWwanCtrlCapsRegManual | kWwanCtrlCapsHwRadioSw);
-    char imei[kDeviceIdLen]{};
-    std::snprintf(imei, sizeof(imei), "35000000000000%zu", slot);  // synthetic IMEI
-    append_wstr(p, kDeviceIdLen, imei);
+    append_wstr(p, kDeviceIdLen, "");  // Android does not expose IMEI to this app
     append_wstr(p, kManufacturerLen, "WinDroid");
     append_wstr(p, kModelLen, "VirtualWWAN");
     append_wstr(p, kFirmwareLen, "1.0");
@@ -300,21 +278,17 @@ std::vector<u8> build_device_caps_payload(size_t slot) {
     return p;
 }
 
-std::vector<u8> build_ready_info_payload(size_t slot, const CellularState& cs) {
+std::vector<u8> build_ready_info_payload(size_t /*slot*/, const CellularState& cs) {
     // NDIS_WWAN_READY_INFO has no uStatus field: Header (4 B) + WWAN_READY_INFO (92 B = 0x5C).
     // Verified against wwanprotdim.dll 0x180007f94 (strips 4 B) and wwansvc.dll 0x1800788e0 (copies 0x5C B).
     std::vector<u8> p;
     append_ndis_header(p, 0x80, 1, 0);
     append_u32(p, cs.sim_present ? kWwanReadyInitialized : kWwanReadySimNotInserted);
     append_u32(p, cs.emergency_only ? 1u : 0u);
-    char imsi[kSubscriberIdLen]{};
-    char iccid[kSimIccIdLen]{};
-    if (cs.sim_present) {
-        make_synth_imsi(cs, imsi);
-        make_synth_iccid(slot, cs, iccid);
-    }
-    append_wstr(p, kSubscriberIdLen, imsi);
-    append_wstr(p, kSimIccIdLen, iccid);
+    // IMSI and ICCID are privileged identifiers on Android. Keep the fixed-width
+    // fields empty rather than synthesizing values that Windows could mistake as real.
+    append_wstr(p, kSubscriberIdLen, "");
+    append_wstr(p, kSimIccIdLen, "");
     append_u32(p, 0u);  // InfoFlags
     append_u32(p, 0u);  // TNListHeader.ElementType
     append_u32(p, 0u);  // TNListHeader.ElementCount
