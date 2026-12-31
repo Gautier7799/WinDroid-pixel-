@@ -49,6 +49,7 @@ struct CellularState {
 struct Phone {
     win32k::ShmEvent changed;       // one of those below
     std::atomic<u32> network{0}, zone{0}, cellular_seq{0};  // how often there was news
+    std::atomic<u8> network_kind{0};  // 0=none, 1=wifi, 2=cell, 3=other; lock-free gate for guest sockets
     std::atomic<u32> neighbours{0};  // how often a process saw the gateway's hardware address for the first time (nt/nsi.cpp)
     std::atomic<u32> v6_silent{0};   // `network` + 1 if IPv6 gives no answer in that one (nt/addrsort.cpp)
     std::atomic<u32> zone_told{0};  // the news of the zone that a process has told Windows' programs
