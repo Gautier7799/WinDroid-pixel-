@@ -113,14 +113,20 @@ jobs:
       - name: Verify
         run: |
           set -euo pipefail
-          BUILD_TOOLS="$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -n 1)"
+          # The build-tools this workflow installs, so that the check does not depend on which ones the image ships.
+          BUILD_TOOLS="$ANDROID_HOME/build-tools/36.0.0"
+          [ -x "$BUILD_TOOLS/apksigner" ] || BUILD_TOOLS="$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -n 1)"
+          echo "build-tools: $BUILD_TOOLS"
+          "$BUILD_TOOLS/apksigner" version
           mkdir -p out
           NAME="WinDroid-debug-$(git rev-parse --short HEAD)"
           cp "$APK" "out/$NAME.apk"
           BADGING="$("$BUILD_TOOLS/aapt2" dump badging "out/$NAME.apk")"
           printf '%s\n' "$BADGING" | sed -n '1,4p'
-          SIGNER="$("$BUILD_TOOLS/apksigner" verify --min-sdk-version 31 --print-certs "out/$NAME.apk" \
-            | sed -n 's/^Signer #1 certificate SHA-256 digest: //p')"
+          # Printed whole, so that a build whose signature is refused says why in the log.
+          CERTS="$("$BUILD_TOOLS/apksigner" verify --print-certs "out/$NAME.apk" 2>&1)"
+          printf '%s\n' "$CERTS"
+          SIGNER="$(printf '%s\n' "$CERTS" | sed -n 's/^Signer #1 certificate SHA-256 digest: //p')"
           [ -n "$SIGNER" ] || { echo "::error::out/$NAME.apk is not signed"; exit 1; }
           (cd out && sha256sum "$NAME.apk" | tee "$NAME.apk.sha256" && ls -l)
           {
