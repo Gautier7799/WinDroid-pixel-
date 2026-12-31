@@ -417,15 +417,6 @@ std::vector<u8> build_sms_config_payload() {
     return p;
 }
 
-std::vector<u8> build_sms_send_payload(u32 msg_ref) {
-    std::vector<u8> p;
-    append_ndis_header(p, 0x80, 1, 0);
-    append_u32(p, 0);
-    append_u32(p, msg_ref);
-    patch_ndis_size(p);
-    return p;
-}
-
 std::vector<u8> build_sms_status_payload() {
     std::vector<u8> p;
     append_ndis_header(p, 0x80, 1, 0);
