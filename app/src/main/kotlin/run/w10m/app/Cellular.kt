@@ -329,8 +329,6 @@ class Cellular(private val context: Context) {
         return RfDetails(bandwidthKhz = totalBw, carrierAggregation = ca)
     }
 
-    private companion object { const val UNKNOWN_DBM = -999 }
-
     private data class SignalMetrics(val bars: Int, val dbm: Int, val snrDb: Int?, val rsrqDb: Int?)
 
     private fun extractSignal(sig: SignalStrength?, radioType: Int): SignalMetrics {
@@ -538,6 +536,7 @@ class Cellular(private val context: Context) {
     private fun bit(yes: Boolean) = if (yes) 1 else 0
 
     companion object {
+        private const val UNKNOWN_DBM = -999
         const val MAX_SIMS = 2
         const val TYPE_NONE = 0
         const val TYPE_GPRS = 1
