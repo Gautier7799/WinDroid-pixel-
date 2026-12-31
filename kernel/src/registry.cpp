@@ -1831,6 +1831,58 @@ static void mount_all() {
         plugin(microphone_plugin::kClass, microphone_plugin::kFile);
         if (speaker_is_on_the_drive() && apps_are_installed()) recording_endpoint(machine), recording_buffer(machine);
     }
+    // AAC sound: two transforms of our own in pntaac.dll (driver/aac, made with FAAD2; research/09-camera.md, section 17).
+    // - The decoder has a class of its own and is the one that Preferred names, as ours for H.264 is (video_registry). Microsoft's
+    //   {32D186A7-218F-4C75-8876-DD77273A8999} stays registered as it is.
+    // - The ReMuxer (ADTS <-> raw) is asked for by Microsoft's class id only, so that class is replaced: its InprocServer32 names
+    //   our file instead of MSAudDecMFT.dll. The project's owner decided so for PR 38. Microsoft's file is neither changed nor used.
+    // Only while our file is on the drive. Every process sets these values before the journal is open, so they are in memory and
+    // never on the drive: without the file, Microsoft's path is there again at the next start.
+    {
+        constexpr const char16_t* kAacDecoderId = u"{8C6D1E2A-4F3B-4A79-9E51-2D7A0C8B6E41}";
+        constexpr const char16_t* kAacDecoderBare = u"8C6D1E2A-4F3B-4A79-9E51-2D7A0C8B6E41";
+        constexpr const char16_t* kAacRemuxerId = u"{BBA922ED-0AB7-40A7-9E69-495984866A23}";
+        for (const bool arm32 : {false, true}) {
+            const std::u16string system = arm32 ? u"SysArm32" : u"System32";
+            if (access(path_on_c(u"\\Windows\\" + system + u"\\pntaac.dll").c_str(), F_OK) != 0) continue;
+            const std::u16string classes_path =
+                std::u16string(u"\\REGISTRY\\MACHINE\\SOFTWARE\\Classes\\") + (arm32 ? u"WowAA32Node\\" : u"");
+            const std::u16string mft_root = classes_path + u"MediaFoundation\\Transforms\\";
+
+            // Decoder: own CLSID + Transforms + Categories\audio decoders + Preferred
+            const auto dec_cls = reg_make(classes_path + u"CLSID\\" + kAacDecoderId + u"\\InprocServer32");
+            reg_set_text(dec_cls, u"", u"%SystemRoot%\\System32\\pntaac.dll", reg::REG_EXPAND_SZ);  // wow64.dll maps SysArm32
+            reg_set_text(dec_cls, u"ThreadingModel", u"Both");
+            const auto ours = reg_make(mft_root + kAacDecoderBare);
+            reg_set_text(ours, u"", u"WinDroid AAC Audio Decoder MFT");
+            auto write_audio_types = [&](const char16_t* name, std::initializer_list<u32> subtypes) {
+                static constexpr u8 kRest[12] = {0, 0, 0x10, 0, 0x80, 0, 0, 0xAA, 0, 0x38, 0x9B, 0x71};
+                std::vector<u8> v;
+                v.reserve(subtypes.size() * 32);
+                for (u32 st : subtypes) {
+                    const size_t at = v.size();
+                    v.resize(at + 32);
+                    std::memcpy(v.data() + at, "auds", 4);
+                    std::memcpy(v.data() + at + 4, kRest, 12);
+                    std::memcpy(v.data() + at + 16, &st, 4);
+                    std::memcpy(v.data() + at + 20, kRest, 12);
+                }
+                if (ours) reg_set_value(*ours, name, reg::REG_BINARY, v.data(), static_cast<u32>(v.size()));
+            };
+            write_audio_types(u"InputTypes", {0x00001610u, 0x000000FFu, 0x00001600u});
+            write_audio_types(u"OutputTypes", {0x00000003u, 0x00000001u});
+            reg_make(mft_root + u"Categories\\9ea73fb4-ef7a-4559-8d5d-719d8f0426c7\\" + kAacDecoderBare);
+            const auto pref = reg_make(mft_root + u"Preferred");
+            reg_set_text(pref, u"{00001610-0000-0010-8000-00AA00389B71}", kAacDecoderId);
+            reg_set_text(pref, u"{000000ff-0000-0010-8000-00AA00389B71}", kAacDecoderId);
+            reg_set_text(pref, u"{00001600-0000-0010-8000-00AA00389B71}", kAacDecoderId);
+
+            // ReMuxer: these two values of Microsoft's class, nothing else.
+            const auto remux_cls = reg_make(classes_path + u"CLSID\\" + kAacRemuxerId + u"\\InprocServer32");
+            reg_set_text(remux_cls, u"", u"%SystemRoot%\\System32\\pntaac.dll", reg::REG_EXPAND_SZ);
+            reg_set_text(remux_cls, u"ThreadingModel", u"Both");
+        }
+    }
     // Older kernels had a driver of their own for sound, and wrote this file for it. The image has none.
     const std::string ini = path_on_c(u"\\Windows\\system.ini");
     if (FILE* f = fopen(ini.c_str(), "re")) {

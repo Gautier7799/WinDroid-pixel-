@@ -9,6 +9,7 @@ Versions before 0.7.3 were never published; they are listed so that the numbers 
   them, which makes them much smoother than with Windows' own encoder. Other Windows programs can record sound, too.
 - **Videos play in Photos, File Explorer and Movies & TV**, those of Camera and other H.264 files, with small pictures of them in the lists. The phone
   decodes them.
+- **AAC sound**: `.m4a` and `.aac` files can be recorded and played, for Voice Recorder and other apps, by a decoder of our own.
 - **No more black screen for a second or two** in Word, Camera and other apps when the GPU draws apps.
 - **Missing text is back**: Excel's column letters and lower row numbers, and in some environments Word's text and some icons.
 - **Windows no longer stays black after an update** that was installed while it was running.

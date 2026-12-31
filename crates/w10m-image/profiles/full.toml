@@ -198,6 +198,22 @@ made_by = 'kernel/driver/microphone/build.sh'
 reason = "Windows' audio endpoint for recording: what the phone's microphone hears, for Camera's videos and other programs"
 
 [[ours]]
+path = 'Windows\System32\pntaac.dll'
+source = 'work/build/driver/aac/pntaac.dll'
+sha256 = '36925eabbe104a23e1d8a4ea462e4f95d7810e316f161c1f3233f583b07ca934'
+rights_of = 'Windows\System32\mfcore.dll'
+made_by = 'kernel/driver/aac/build.sh'
+reason = "open-source AAC Audio ReMuxer and Decoder MFT (FAAD2) so Voice Recorder can save and play back .m4a recordings"
+
+[[ours]]
+path = 'Windows\SysArm32\pntaac.dll'
+source = 'work/build/driver/aac/arm/pntaac.dll'
+sha256 = '7cc575f87f1773822dde5efb5b5d3b3ae42dfff8a016ff37785c61edad2cf4a7'
+rights_of = 'Windows\SysArm32\mfcore.dll'
+made_by = 'kernel/driver/aac/build.sh'
+reason = "32-bit AAC Audio ReMuxer and Decoder MFT (FAAD2) for 32-bit Media Foundation apps"
+
+[[ours]]
 path = 'Windows\System32\pntcamera.dll' # the name is in the kernel, and in the DLL itself: another output name, another hash
 source = 'work/build/driver/camera/pntcamera.dll'
 sha256 = '1a697cf09b9b5c72d168b165f3edd73baf8fddce4964f96262072f403ce53ed1'
