@@ -126,6 +126,7 @@ class MainActivity : Activity() {
         session.microphone.onAsk = ::askForMicrophone
         session.wifi.onAsk = ::askForNames
         session.wifi.onPanel = ::openNetworks
+        session.cellular.onPanel = { openNetworks() }
         session.openAndroidApp = ::openAndroidApp
         applyDisplayRefreshRate()
         updateFpsHud()
@@ -310,6 +311,7 @@ class MainActivity : Activity() {
         super.onResume()
         resumed = true
         session.wifi.returned()
+        session.cellular.refresh()
         applyDisplayRefreshRate()
         updateFpsHud()
         guide.look()
@@ -513,6 +515,7 @@ class MainActivity : Activity() {
             session.microphone.onAsk = {}
             session.wifi.onAsk = {}
             session.wifi.onPanel = { false }
+            session.cellular.onPanel = {}
             session.openAndroidApp = {}
             session.onNewFrame = { _, _ -> }
         }

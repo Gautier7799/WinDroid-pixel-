@@ -2001,6 +2001,29 @@ static void mount_all() {
         if (const RegValue* v = reg_value(*mds, u"Start"); v && v->data.size() == 4 && v->data[0] == 4)
             set_dword(*mds, u"Start", 3);
     }
+    // 2c. Enable Mobile Broadband UX, WwanSvc, and SMS services alongside the virtual PNTRIL / WwanProt devices.
+    {
+        RegNode* mb = &ensure(*system, widen(set), false);
+        for (const char16_t* k : {u"Control", u"NetworkUxManager", u"Windows.Networking.UX.Internal.MBMediaManager"})
+            mb = &ensure(*mb, k, false);
+        set_dword(*mb, u"Active", 1);
+    }
+    if (RegNode* wwan = reg_child(services, u"WwanSvc")) {
+        if (const RegValue* v = reg_value(*wwan, u"Start"); v && v->data.size() == 4 && v->data[0] == 4)
+            set_dword(*wwan, u"Start", 2);
+        const std::u16string deps = std::u16string(u"RpcSs\0wcmsvc\0\0", 14);
+        reg_set_value(*wwan, u"DependOnService", reg::REG_MULTI_SZ, reinterpret_cast<const u8*>(deps.data()), deps.size() * 2);
+    }
+    if (RegNode* smsr = reg_child(services, u"SmsRouter")) {
+        if (const RegValue* v = reg_value(*smsr, u"Start"); v && v->data.size() == 4 && v->data[0] == 4)
+            set_dword(*smsr, u"Start", 2);
+        const std::u16string deps = std::u16string(u"RpcSs\0\0", 7);
+        reg_set_value(*smsr, u"DependOnService", reg::REG_MULTI_SZ, reinterpret_cast<const u8*>(deps.data()), deps.size() * 2);
+    }
+    if (RegNode* msgt = reg_child(services, u"MsgSmsTransportSvc")) {
+        if (const RegValue* v = reg_value(*msgt, u"Start"); v && v->data.size() == 4 && v->data[0] == 4)
+            set_dword(*msgt, u"Start", 2);
+    }
     // 3. Tips (WhatsNew.Store.exe) and Settings -> System -> About (phoneinfo.dll) query DeviceTargetingInfo.
     // The phone's own maker, model and firmware from Android's properties, preserving any user-customized PhoneFriendlyName.
     // Every process does this for itself at its start, so only what stays the same while the phone is on may be used here.
