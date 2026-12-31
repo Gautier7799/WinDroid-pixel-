@@ -312,6 +312,7 @@ class MainActivity : Activity() {
         resumed = true
         session.wifi.returned()
         session.cellular.refresh()
+        askForPhoneState()
         applyDisplayRefreshRate()
         updateFpsHud()
         guide.look()
@@ -400,6 +401,17 @@ class MainActivity : Activity() {
     private var askedAt = 0L
     private var blocked: Dialog? = null
 
+    /** The cellular bridge needs this runtime permission to enumerate physical SIM subscriptions. */
+    private fun askForPhoneState() {
+        if (session.cellular.hasPermission() || asks || !resumed) return
+        val prefs = getPreferences(MODE_PRIVATE)
+        if (prefs.getBoolean("phone_state_permission_asked", false)) return
+        asks = true
+        prefs.edit().putBoolean("phone_state_permission_asked", true).apply()
+        askedAt = SystemClock.uptimeMillis()
+        requestPermissions(arrayOf(Manifest.permission.READ_PHONE_STATE), PHONE_STATE)
+    }
+
     private fun askForCamera() {
         if (!session.camera.asking || asks || !resumed) return
         asks = true
@@ -435,6 +447,13 @@ class MainActivity : Activity() {
     override fun onRequestPermissionsResult(code: Int, permissions: Array<String>, results: IntArray) {
         super.onRequestPermissionsResult(code, permissions, results)
         when (code) {
+            PHONE_STATE -> {
+                asks = false
+                session.cellular.refresh()
+                askForCamera()
+                askForMicrophone()
+                askForNames()
+            }
             CAMERA -> {
                 asks = false
                 // Without a result Android has not shown the question, as another one was there.
@@ -626,6 +645,9 @@ class MainActivity : Activity() {
     private companion object {
         /** The number of the question for the camera; 1 is the one for notifications. */
         const val CAMERA = 2
+
+        /** Android permission needed to enumerate the phone's real SIM subscriptions. */
+        const val PHONE_STATE = 6
 
         /** The one for the names of Wi-Fi networks. */
         const val NAMES = 3
