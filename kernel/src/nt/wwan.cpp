@@ -71,7 +71,6 @@ constexpr u32 kStatusSignalState      = 0x4004100Au;
 constexpr u32 kStatusContextState     = 0x4004100Bu;
 constexpr u32 kStatusSmsConfiguration = 0x4004100Eu;
 constexpr u32 kStatusSmsReceive       = 0x4004100Fu;
-constexpr u32 kStatusSmsSend          = 0x40041010u;
 constexpr u32 kStatusSmsDelete        = 0x40041011u;
 constexpr u32 kStatusSmsStatus        = 0x40041012u;
 constexpr u32 kStatusDeviceServices   = 0x40041019u;
