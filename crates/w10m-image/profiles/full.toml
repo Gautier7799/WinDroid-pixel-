@@ -462,11 +462,6 @@ start = "disabled"
 reason = "guest services of Hyper-V"
 
 [[service]]
-names = ["MEDIADATASVC"]
-start = "disabled"
-reason = "its MediaDataService.dll is ARM32 (docs/research/04-arm32.md): take this rule out when ARM32 works"
-
-[[service]]
 names = ["NetSetupSvc", "WSearch"]
 start = "disabled"
 reason = "network adapters and the search index; services.exe and programs start them whatever Start says"
