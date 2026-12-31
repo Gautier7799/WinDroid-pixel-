@@ -2245,3 +2245,15 @@ AudioSes, MobileUI, PlatformInterop, UIXAvatar.
 - Test `haptics`: the answers of the device to a 64-bit and a 32-bit program, the values for the shell, and what a display is told
   of vibrations of several lengths, of two programs at once, of a handle that is closed and a process that is killed.
   The virtual machines have no motor: what it feels like can only be tried on a phone.
+
+
+## 28. Cellular state and WWAN (experimental)
+
+The experimental branch `work/pixel8-cellular-review-fixes` adds a host-side cellular state bridge and virtual Windows RIL/WWAN devices. It is deliberately separate from the Android default-network path: `N` still describes the route Windows sockets actually use, while `C` describes SIM/radio state.
+
+- **Android source**: `Cellular.kt` observes up to two subscription slots with `SubscriptionManager` and `TelephonyManager`. With the runtime `READ_PHONE_STATE` permission it reports SIM readiness, service/roaming, carrier, radio generation, signal metrics and available RF details. Without permission it reports only the limited facts available from connectivity APIs; it must not invent LTE or full signal bars.
+- **Host protocol**: the app sends `C <slot> ...` state lines and `C toggle <0|1>` for the Windows-side network gate. The kernel stores the two slot snapshots in the session's shared `Phone` state and wakes RIL/WWAN readers when they change. Names are hex-encoded; identifiers such as IMSI, ICCID and IMEI are not exposed because ordinary Android apps cannot read them.
+- **Windows devices**: `\\Device\\PntRil` provides the RIL surface and `\\Device\\WwanProt` provides the virtual mobile-broadband protocol. NDIS/NSI expose cellular adapters and the existing Windows services can read SIM, registration, radio and signal state. This is a software device backed by Android-reported state, not a direct modem driver.
+- **Network isolation**: Windows' Wi-Fi/cellular switches gate traffic originating from the guest only; they do not switch Android's physical radios or Android mobile-data setting. The default network kind is cached atomically so guest socket operations do not take the user lock on every packet.
+- **Not implemented**: there is no Android Telecom transport for real outgoing/incoming calls and no Android SMS send/receive transport. RIL call/SMS requests and WWAN SMS sends are therefore refused; they must never return fabricated success. SMS capabilities are not advertised, and no synthetic SMSC, IMEI, IMSI or ICCID is supplied.
+- **Validation still required**: the upstream contribution that introduced this bridge has a successful CI build, but that does not validate this follow-up branch or prove operation on Pixel 8. Run the repository build and kernel tests, then verify SIM state, carrier, registration, signal, dual-SIM selection and Windows network gating on a physical Pixel 8. Calls and SMS remain incomplete until a real Android host transport is implemented and tested end to end.
