@@ -514,9 +514,9 @@ NTSTATUS ril_write(Call& c, const std::shared_ptr<File>& f, u64 buf, u32 len) {
             }
             break;
         }
-        case 7: {  // RIL_GetDeviceInfo(exec=p0, infoType=p1) -> NUL-terminated UTF-16 string
-            static constexpr char16_t kInfo[] = u"000000000000000";
-            push_reply(st, 1, req.cmd_id, req.context, kInfo, sizeof(kInfo));
+        case 7: {  // RIL_GetDeviceInfo: Android does not expose IMEI/MEID to this app.
+            u32 err[4] = {16, 0, 0x81000001u, 0};
+            push_reply(st, 2, req.cmd_id, req.context, err, sizeof(err));
             break;
         }
         case 8: {  // RIL_GetEquipmentState -> u32 (1-based hypothesis from CellularAPI.dll 0x1800527a0 + live cmd=9 p0=2)
@@ -557,67 +557,14 @@ NTSTATUS ril_write(Call& c, const std::shared_ptr<File>& f, u64 buf, u32 len) {
             queue_live_updates_locked(st);
             break;
         }
-        case 13: {  // RIL_GetCardInfo(dwSlotIndex = p0) -> RILUICCCARDINFO (0x1C) + RILUICCAPPINFO[1] (0x144) = 0x160 (352 B)
-            const u32 slot = p0 < kMaxSims ? p0 : 0u;
-            bool present = false;
-            {
-                win32k::UserGuard g;
-                present = phone().cellular[slot].sim_present;
-            }
-            if (!present) {
-                u32 err[4] = {16, 0, 0x81000001u, 0};
-                push_reply(st, 2, req.cmd_id, req.context, err, sizeof(err));
-                break;
-            }
-            // Verified against CellularAPI.dll (0x180088d14..0x180088d78 & 0x18008bb70..0x18008bba4):
-            // RILUICCCARDINFO: cbSize(0x00), dwParams(0x04), fIsVirtualCard(0x08), IccId[10](0x0C), pad(0x16), dwNumApps(0x18)
-            // RILUICCAPPINFO (stride 0x144): cbSize(0x00), dwParams(0x04), hUiccApp(0x08), dwUiccAppType(0x0C: 3=USIM)
-            // ICCID is explicitly synthetic (Android hides real ICCID from non-privileged apps).
-            u8 card[0x160]{};
-            const u32 cb_card = sizeof(card), params_card = 0xFu, is_virt = 0u, num_apps = 1u;
-            std::memcpy(card + 0x00, &cb_card, 4);
-            std::memcpy(card + 0x04, &params_card, 4);
-            std::memcpy(card + 0x08, &is_virt, 4);
-            card[0x0C] = 0x98;
-            card[0x15] = static_cast<u8>(slot);
-            std::memcpy(card + 0x18, &num_apps, 4);
-
-            u8* app = card + 0x1C;
-            const u32 cb_app = 0x144u, params_app = 0x0Fu, h_app = 0x100u + slot, app_type = 3u;  // 3 = USIM
-            std::memcpy(app + 0x00, &cb_app, 4);
-            std::memcpy(app + 0x04, &params_app, 4);
-            std::memcpy(app + 0x08, &h_app, 4);
-            std::memcpy(app + 0x0C, &app_type, 4);
-            PN_INFO("[ril] cmd=13 slot=%u -> RILUICCCARDINFO (hApp=0x%x type=%u)", slot, h_app, app_type);
-            push_reply(st, 1, req.cmd_id, req.context, card, sizeof(card));
+        case 13: {  // RIL_GetCardInfo: ICCID is privileged and unavailable to this app.
+            u32 err[4] = {16, 0, 0x81000001u, 0};
+            push_reply(st, 2, req.cmd_id, req.context, err, sizeof(err));
             break;
         }
-        case 19: {  // RIL_GetIMSI(hUiccApp=p0) -> NUL-terminated ASCII digits (max 15 + NUL, CellularAPI.dll 0x18005302c mbstowcs_s)
-            const u32 slot = (p0 >= 0x100u && p0 < 0x100u + kMaxSims) ? (p0 - 0x100u) : 0u;
-            CellularState cs{};
-            {
-                win32k::UserGuard g;
-                cs = phone().cellular[slot];
-            }
-            if (!cs.sim_present) {
-                u32 err[4] = {16, 0, 0x81000001u, 0};
-                push_reply(st, 2, req.cmd_id, req.context, err, sizeof(err));
-                break;
-            }
-            // Strictly synthetic IMSI built from MCC/MNC + zero padding (Android hides real IMSI from non-privileged apps).
-            const char* plmn = cs.sim_mccmnc[0] ? cs.sim_mccmnc : cs.net_mccmnc;
-            char imsi[16] = "001010000000000";
-            size_t len_p = 0;
-            while (len_p < 6 && plmn[len_p] >= '0' && plmn[len_p] <= '9') {
-                imsi[len_p] = plmn[len_p];
-                ++len_p;
-            }
-            if (len_p >= 5) {
-                for (size_t i = len_p; i < 15; ++i) imsi[i] = '0';
-                imsi[15] = 0;
-            }
-            PN_INFO("[ril] cmd=19 slot=%u -> synthetic IMSI (%zu-digit PLMN)", slot, len_p);
-            push_reply(st, 1, req.cmd_id, req.context, imsi, sizeof(imsi));
+        case 19: {  // RIL_GetIMSI: Android does not expose IMSI to this app.
+            u32 err[4] = {16, 0, 0x81000001u, 0};
+            push_reply(st, 2, req.cmd_id, req.context, err, sizeof(err));
             break;
         }
         case 21: {  // RIL_GetUiccLockState(hUiccApp=p0, dwKeyRef=p1) -> RILUICCLOCKSTATE (28 B, rilapitypes.h)
