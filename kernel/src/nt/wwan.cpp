@@ -407,11 +407,12 @@ std::vector<u8> build_sms_config_payload() {
     std::vector<u8> p;
     append_ndis_header(p, 0x80, 1, 0);
     append_u32(p, 0);
+    // No Android SMS transport/SMSC is connected yet. Advertise no stored messages
+    // and never expose a fabricated carrier SMSC.
     char sc[16]{};
-    std::memcpy(sc, "+84980000000", 12);  // synthetic SMSC
     p.insert(p.end(), reinterpret_cast<const u8*>(sc), reinterpret_cast<const u8*>(sc) + sizeof(sc));
     append_u32(p, kWwanSmsFormatPdu);
-    append_u32(p, 20u);
+    append_u32(p, 0u);
     patch_ndis_size(p);
     return p;
 }
@@ -590,17 +591,8 @@ bool handle_oid(WwanHub& hub, u32 oid, bool is_set, size_t slot, u32& out_status
             out_payload = build_device_services_payload();
             return true;
         case kOidSmsSend:
-            if (is_set) {
-                u32 ref = 0;
-                {
-                    std::lock_guard lk(hub.mu);
-                    ref = ++hub.sim_msg_ref;
-                }
-                PN_INFO("[wwan] simulated SMS send slot=%zu ref=%u", slot, ref);
-                out_status = kStatusSmsSend;
-                out_payload = build_sms_send_payload(ref);
-                return true;
-            }
+            // No host SMS transport exists yet. Refuse instead of acknowledging a
+            // message that was never submitted to Android.
             return false;
         case kOidPreshutdown:
             return false;
@@ -720,7 +712,7 @@ NTSTATUS wwan_ioctl(Call& c, const std::shared_ptr<File>& f, u32 code, u64 in, u
             const u32 extra_len = *gp<u32>(in + 0x0C);
             const u64 req_id = *gp<u64>(in + 0x10);
             std::u16string iface;
-            if (0x18u + data_len + extra_len <= in_len && extra_len >= 2)
+            if (data_len <= in_len - 0x18u && extra_len <= in_len - 0x18u - data_len && extra_len >= 2)
                 iface = read_u16_str(in + 0x18u + data_len, extra_len);
             const size_t slot = slot_from_iface_name(iface);
             PN_INFO("[wwan] SET oid=0x%x slot=%zu data_len=%u extra_len=%u req=%llx out_len=%u",
@@ -745,7 +737,7 @@ NTSTATUS wwan_ioctl(Call& c, const std::shared_ptr<File>& f, u32 code, u64 in, u
             const u32 extra_len = *gp<u32>(in + 0x0C);
             const u64 req_id = *gp<u64>(in + 0x18);
             std::u16string iface;
-            if (0x20u + data_len + extra_len <= in_len && extra_len >= 2)
+            if (data_len <= in_len - 0x20u && extra_len <= in_len - 0x20u - data_len && extra_len >= 2)
                 iface = read_u16_str(in + 0x20u + data_len, extra_len);
             const size_t slot = slot_from_iface_name(iface);
             PN_INFO("[wwan] QUERY oid=0x%x slot=%zu data_len=%u extra_len=%u req=%llx out_len=%u",
