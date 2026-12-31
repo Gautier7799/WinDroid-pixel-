@@ -86,6 +86,10 @@ struct RilState {
     std::deque<std::vector<u8>> replies;
     bool slot_info_sent = false;
     bool enum_done = false;
+    bool notify_slot = false;
+    bool has_last_slots = false;
+    u32 last_slots[5] = {};
+    u32 last_slots_len = 0;
     bool notify_reg = false;
     bool notify_sig = false;
     bool has_last_reg[kMaxSims] = {};
@@ -291,9 +295,10 @@ void push_notify_locked(RilState& st, u32 notify_code, const void* payload = nul
 }
 
 void queue_live_updates_locked(RilState& st) {
-    if (!st.enum_done || (!st.notify_reg && !st.notify_sig)) return;
+    if (!st.enum_done || (!st.notify_slot && !st.notify_reg && !st.notify_sig)) return;
     const u32 seq = phone().cellular_seq.load(std::memory_order_acquire);
-    if (seq == st.last_cellular_seq && (st.has_last_reg[0] || !st.notify_reg) && (st.has_last_sq[0] || !st.notify_sig)) return;
+    if (seq == st.last_cellular_seq && (st.has_last_slots || !st.notify_slot) &&
+        (st.has_last_reg[0] || !st.notify_reg) && (st.has_last_sq[0] || !st.notify_sig)) return;
     st.last_cellular_seq = seq;
 
     std::array<CellularState, kMaxSims> snap{};
@@ -302,6 +307,31 @@ void queue_live_updates_locked(RilState& st) {
         win32k::UserGuard g;
         for (size_t i = 0; i < kMaxSims; ++i) snap[i] = phone().cellular[i];
         slot1_active = snap[1].told && snap[1].sim_present;
+    }
+    if (st.notify_slot) {
+        const bool sim0 = snap[0].sim_present;
+        const bool sim1 = snap[1].sim_present;
+        u32 slots[5]{};
+        u32 byte_len = 0;
+        if (slot1_active) {
+            slots[0] = 20u; slots[1] = 3u; slots[2] = 2u;
+            slots[3] = sim0 ? 5u : 3u;
+            slots[4] = sim1 ? 5u : 3u;
+            byte_len = 20u;
+        } else {
+            slots[0] = 16u; slots[1] = 3u; slots[2] = 1u;
+            slots[3] = sim0 ? 5u : 3u;
+            slots[4] = 0u;
+            byte_len = 16u;
+        }
+        if (!st.has_last_slots || st.last_slots_len != byte_len ||
+            std::memcmp(slots, st.last_slots, byte_len) != 0) {
+            std::memcpy(st.last_slots, slots, byte_len);
+            st.last_slots_len = byte_len;
+            st.has_last_slots = true;
+            push_notify_locked(st, kNotifySlotInfoChanged, slots, byte_len);
+            PN_INFO("[ril] push SLOTINFOCHANGED (sim0=%d sim1=%d bytes=%u)", sim0, sim1, byte_len);
+        }
     }
     const bool radio_on = phone().cellular_os_enabled.load(std::memory_order_acquire);
     const u32 count = slot1_active ? 2u : 1u;
@@ -403,14 +433,21 @@ NTSTATUS ril_write(Call& c, const std::shared_ptr<File>& f, u64 buf, u32 len) {
         case 3: {  // RIL_EnableNotifications(p0=1, p1=notify_code)
             push_reply(st, 1, req.cmd_id, req.context);
             std::lock_guard lk(st.mu);
-            if (p1 == kNotifySlotInfoChanged && st.enum_done && !st.slot_info_sent) {
-                u32 slots[5]{};
-                u32 blen = 0;
-                bool sim0 = false, sim1 = false, slot1_present = false;
-                fill_slot_info(slots, blen, sim0, sim1, slot1_present);
-                st.slot_info_sent = true;
-                PN_INFO("[ril] push RIL_NOTIFY_SLOTINFOCHANGED (sim0=%d sim1=%d blen=%u)", sim0, sim1, blen);
-                push_notify_locked(st, kNotifySlotInfoChanged, slots, blen);
+            if (p1 == kNotifySlotInfoChanged) {
+                st.notify_slot = true;
+                if (st.enum_done && !st.slot_info_sent) {
+                    u32 slots[5]{};
+                    u32 blen = 0;
+                    bool sim0 = false, sim1 = false, slot1_present = false;
+                    fill_slot_info(slots, blen, sim0, sim1, slot1_present);
+                    st.slot_info_sent = true;
+                    std::memcpy(st.last_slots, slots, blen);
+                    st.last_slots_len = blen;
+                    st.has_last_slots = true;
+                    PN_INFO("[ril] push RIL_NOTIFY_SLOTINFOCHANGED (sim0=%d sim1=%d blen=%u)", sim0, sim1, blen);
+                    push_notify_locked(st, kNotifySlotInfoChanged, slots, blen);
+                }
+                queue_live_updates_locked(st);
             } else if (p1 == kNotifyRegStatusChanged) {
                 st.notify_reg = true;
                 queue_live_updates_locked(st);
@@ -495,6 +532,9 @@ NTSTATUS ril_write(Call& c, const std::shared_ptr<File>& f, u64 buf, u32 len) {
             std::lock_guard lk(st.mu);
             if (!st.slot_info_sent) {
                 st.slot_info_sent = true;
+                std::memcpy(st.last_slots, slots, blen);
+                st.last_slots_len = blen;
+                st.has_last_slots = true;
                 PN_INFO("[ril] push RIL_NOTIFY_SLOTINFOCHANGED (sim0=%d sim1=%d blen=%u)", sim0, sim1, blen);
                 push_notify_locked(st, kNotifySlotInfoChanged, slots, blen);
             }
