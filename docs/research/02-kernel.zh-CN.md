@@ -518,7 +518,9 @@ reason = "guest services of Hyper-V"
 
 - **不要禁用 `dmwappushservice`**（名字像遥测，其实属于设备管理）：禁用后 PhoneProvisioner 在 `coredpus.dll` → `configmanager2.dll` 里反复 Sleep，
   `WNF_DEVM_PROVISIONING_COMPLETE` 一直不发布，而服务表看起来一切正常。保持按需即可。【实测】改动禁用名单后都要看这几个门状态，不能只看服务表。
-- MEDIADATASVC、NetSetupSvc、WSearch 已经是 `disabled`，不变（MEDIADATASVC 等 ARM32）。
+- NetSetupSvc、WSearch 已经是 `disabled`，不变。MEDIADATASVC（ARM32）在 ARM32 程序能运行之前也是禁用，现在改为按需：程序要用媒体库时由 `ZMediaLib_Client.dll` 启动它；服务被禁用时
+  XNA 的 `Media_Initialize` 以 80070422 失败。它的包里写的是 2，那样每次启动都会运行。旧镜像的盘由内核把 4 改成 3。【虚拟机实测】它在 32 位的 `svchost.exe` 里运行，占 35 MB（Pss），
+  没有程序询问时不用处理器时间（测试 `medialib32`）。
 - 音频（AudioEndpointBuilder、Audiosrv、PhoneAudioSvc）、Dhcp、NlaSvc、CDPSvc、WLID2MSA 保持按需：Start 或设置以后可能要用，这里没有判断。
 - PhoneSvc 原先也在上面的名单里，这是错的（见“启动与服务”的表）。它要：原来的启动值 2、依赖 AccountProvSvc、账户 `.\WPCRITICAL` 及其用户目录、单独的服务组 `WPCritical`（多一个进程）；还要有一个地区（`Control\CommonGlobUserSettings\Control Panel\International\Geo` 的 `Nation`：没有时 PhoneUtil.dll 在首次启动写空指针）。镜像配置已照此修改。
 - 任务计划会启动几个控制台程序（WinsockSec.exe、`C:\test\netlogctl.exe`、两个 DuMigrationProvisioner），当时都以 C0000142 结束。
