@@ -329,6 +329,8 @@ class Cellular(private val context: Context) {
         return RfDetails(bandwidthKhz = totalBw, carrierAggregation = ca)
     }
 
+    private companion object { const val UNKNOWN_DBM = -999 }
+
     private data class SignalMetrics(val bars: Int, val dbm: Int, val snrDb: Int?, val rsrqDb: Int?)
 
     private fun extractSignal(sig: SignalStrength?, radioType: Int): SignalMetrics {
@@ -340,7 +342,7 @@ class Cellular(private val context: Context) {
                 val rsrp = nr.ssRsrp.takeIf { it in -156..-31 } ?: nr.dbm.takeIf { it in -156..-31 }
                 val rsrq = nr.ssRsrq.takeIf { it in -43..20 }
                 val sinr = nr.ssSinr.takeIf { it in -23..40 }
-                return SignalMetrics(bars, rsrp ?: (-115 + bars * 12), sinr, rsrq)
+                return SignalMetrics(bars, rsrp ?: UNKNOWN_DBM, sinr, rsrq)
             }
         }
         if (radioType == TYPE_LTE) {
@@ -348,22 +350,22 @@ class Cellular(private val context: Context) {
                 val rsrp = lte.rsrp.takeIf { it in -140..-43 } ?: lte.dbm.takeIf { it in -140..-43 }
                 val rsrq = lte.rsrq.takeIf { it in -30..3 }
                 val rssnr = lte.rssnr.takeIf { it in -20..30 }
-                return SignalMetrics(bars, rsrp ?: (-115 + bars * 12), rssnr, rsrq)
+                return SignalMetrics(bars, rsrp ?: UNKNOWN_DBM, rssnr, rsrq)
             }
         }
         if (radioType == TYPE_UMTS || radioType == TYPE_HSPA) {
             all.filterIsInstance<CellSignalStrengthWcdma>().firstOrNull()?.let { w ->
-                val dbm = w.dbm.takeIf { it in -125..-25 } ?: (-115 + bars * 12)
+                val dbm = w.dbm.takeIf { it in -125..-25 } ?: UNKNOWN_DBM
                 return SignalMetrics(bars, dbm, null, null)
             }
         }
         if (radioType == TYPE_GPRS || radioType == TYPE_EDGE) {
             all.filterIsInstance<CellSignalStrengthGsm>().firstOrNull()?.let { g ->
-                val dbm = g.dbm.takeIf { it in -120..-40 } ?: (-115 + bars * 12)
+                val dbm = g.dbm.takeIf { it in -120..-40 } ?: UNKNOWN_DBM
                 return SignalMetrics(bars, dbm, null, null)
             }
         }
-        val fallbackDbm = all.firstNotNullOfOrNull { it.dbm.takeIf { d -> d in -156..-31 } } ?: (-115 + bars * 12)
+        val fallbackDbm = all.firstNotNullOfOrNull { it.dbm.takeIf { d -> d in -156..-31 } } ?: UNKNOWN_DBM
         return SignalMetrics(bars, fallbackDbm, null, null)
     }
 
