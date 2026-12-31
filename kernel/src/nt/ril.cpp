@@ -1,14 +1,11 @@
 #include "ril.hpp"
 
-#include <unistd.h>
-
 #include <algorithm>
 #include <array>
 #include <cstdlib>
 #include <cstring>
 #include <deque>
 #include <mutex>
-#include <thread>
 #include <vector>
 
 #include "../log.hpp"
@@ -120,14 +117,6 @@ struct RilState {
     RilSignalQuality last_sq[kMaxSims]{};
     u32 last_cellular_seq = 0;
 
-    // Simulated call & SMS state (strictly local inside PNTRIL; never hits carrier radio).
-    bool sim_call_active = false;
-    u32 sim_call_id = 0;
-    u32 sim_call_exec = 0;
-    u32 sim_call_status = 0;
-    u32 sim_call_gen = 0;
-    RilAddress sim_call_addr{};
-    u32 sim_msg_ref = 0;
 };
 
 #pragma pack(push, 1)
