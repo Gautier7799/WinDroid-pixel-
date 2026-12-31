@@ -152,40 +152,6 @@ FlipStats& flip_stats() {
 
 }  // namespace
 
-#if defined(__aarch64__)
-// Non-temporal streaming copy for large full-width flips (>= 1 MiB) so dwm.exe does not
-// evict its own working set from L1/L2 caches on every 14.7 MB frame flip.
-static void copy_streaming(u8* dst, const u8* src, size_t n) {
-    if ((((uintptr_t)dst | (uintptr_t)src) & 15) != 0 || n < (1u << 20)) {
-        std::memcpy(dst, src, n);
-        return;
-    }
-    const size_t bulk = n & ~size_t(127);
-    const u8* s = src;
-    u8* d = dst;
-    const u8* end = src + bulk;
-    while (s < end) {
-        asm volatile(
-            "prfm pldl1strm, [%0, #512]\n"
-            "ldp q0, q1, [%0, #0]\n"
-            "ldp q2, q3, [%0, #32]\n"
-            "ldp q4, q5, [%0, #64]\n"
-            "ldp q6, q7, [%0, #96]\n"
-            "stnp q0, q1, [%1, #0]\n"
-            "stnp q2, q3, [%1, #32]\n"
-            "stnp q4, q5, [%1, #64]\n"
-            "stnp q6, q7, [%1, #96]\n"
-            :
-            : "r"(s), "r"(d)
-            : "v0", "v1", "v2", "v3", "v4", "v5", "v6", "v7", "memory");
-        s += 128;
-        d += 128;
-    }
-    if (const size_t rem = n - bulk) std::memcpy(d, s, rem);
-    asm volatile("dmb ishst" ::: "memory");
-}
-#endif
-
 bool flip(const u8* pixels, u32 pitch, i32 w, i32 h, const std::vector<Rect>& parts, bool rgba, u32 count) {
     if (w != screen_w() || h != screen_h()) {
         PN_INFO("[display] a picture of %dx%d for a screen of %dx%d", w, h, screen_w(), screen_h());
@@ -200,14 +166,7 @@ bool flip(const u8* pixels, u32 pitch, i32 w, i32 h, const std::vector<Rect>& pa
         all = unite(all, r);
         changed += u64(r.right - r.left) * u64(r.bottom - r.top);
         if (!rgba && r.width() == w && pitch == u32(w) * 4) {  // in one piece: half the time of row by row (docs/research/07-graphics.md, 4)
-            u8* dst = reinterpret_cast<u8*>(to + size_t(r.top) * size_t(w));
-            const u8* src = pixels + u64(r.top) * pitch;
-            const size_t bytes = size_t(r.height()) * pitch;
-#if defined(__aarch64__)
-            copy_streaming(dst, src, bytes);
-#else
-            std::memcpy(dst, src, bytes);
-#endif
+            std::memcpy(to + size_t(r.top) * size_t(w), pixels + u64(r.top) * pitch, size_t(r.height()) * pitch);
             continue;
         }
         for (i32 y = r.top; y < r.bottom; ++y) {

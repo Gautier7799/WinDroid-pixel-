@@ -48,7 +48,7 @@ namespace {
 
 struct Slot {
     std::atomic<u32> seq;    // changed when something this process may wait for did
-    std::atomic<u32> bridge_waiting;  // 1 while bridge_loop() is parked on seq
+    std::atomic<u32> bridge;  // twice the Linux pid of whose slot it is, and one more while its bridge_loop() is parked on seq
     std::atomic<u32> mail;   // the same for messages of ports, whose readers look for themselves
     std::atomic<u32> readers;
     std::atomic<u32> state_news;  // shared non-ALPC state changed
@@ -218,9 +218,10 @@ bool locked() { return session_has(SLOT_KE) && state().lock.mine(); }
 u64 my_slot_bit() { return g_slot < 0 ? 0 : 1ull << g_slot; }
 
 static void wake_bridge(Slot& s) {
-    // Dekker store-load ordering with bridge_loop() so we skip FUTEX_WAKE when it is awake.
+    // Dekker store-load ordering with bridge_loop() so we skip FUTEX_WAKE when it is awake. All are woken: the thread of the
+    // process that had the slot before may still be parked there, too, until that process is gone.
     s.seq.fetch_add(1, std::memory_order_seq_cst);
-    if (s.bridge_waiting.load(std::memory_order_seq_cst) != 0) futex(&s.seq, FUTEX_WAKE, 1);
+    if (s.bridge.load(std::memory_order_seq_cst) & 1) futex(&s.seq, FUTEX_WAKE, 0x7FFFFFFF);
 }
 
 void wake_holders(u64 slots) {
@@ -594,7 +595,8 @@ void attach(u64 parent_pid) {
     if (g_slot < 0) fatal("too many processes in the session");
     Slot& me = s.slots[g_slot];
     me.waits_for_keys = me.key_news = me.oplocks = me.oplock_news = 0;  // of who had the slot before
-    me.state_news = me.alpc_news = me.bridge_waiting = 0;
+    me.state_news = me.alpc_news = 0;
+    me.bridge = static_cast<u32>(getpid()) * 2;
     me.host_pid = getpid();
     Cell* c = new_cell(ObjType::Process);
     c->pid = static_cast<u64>(getpid()) * 8;
@@ -1193,10 +1195,14 @@ void bridge_loop(std::atomic<u32>* seq) {
         if (slot >= 0 && state().slots[slot].key_news.exchange(0)) look_at_told_keys();
         if (slot >= 0 && state().slots[slot].oplock_news.exchange(0)) look_at_oplocks();
         if (slot >= 0) {
-            Slot& me = state().slots[slot];
-            me.bridge_waiting.fetch_add(1, std::memory_order_seq_cst);
+            // Only while the slot is this process's: after detach() the next one may have it, and its mark is not ours to change.
+            std::atomic<u32>& bridge = state().slots[slot].bridge;
+            const u32 awake = static_cast<u32>(getpid()) * 2;
+            u32 was = awake;
+            bridge.compare_exchange_strong(was, awake + 1);
             while (seq->load(std::memory_order_seq_cst) == seen) futex(seq, FUTEX_WAIT, seen);
-            me.bridge_waiting.fetch_sub(1, std::memory_order_relaxed);
+            was = awake + 1;
+            bridge.compare_exchange_strong(was, awake);
         } else {
             while (seq->load() == seen) futex(seq, FUTEX_WAIT, seen);
         }

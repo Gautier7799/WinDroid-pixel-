@@ -165,39 +165,28 @@ bool poll(Clock::time_point& next, std::vector<std::pair<std::shared_ptr<WorkerF
         }
         ++i;
     }
-    {
-        bool need_ke = false;
-        for (const auto& weak : as.packets) {
-            if (auto p = weak.lock(); p && p->port && p->target && p->target->cell != nullptr) {
-                need_ke = true;
-                break;
-            }
+    for (size_t i = 0; i < as.packets.size();) {
+        auto p = as.packets[i].lock();
+        if (!p || !p->port) {
+            as.packets[i] = as.packets.back();
+            as.packets.pop_back();
+            continue;
         }
-        ke::Guard g(need_ke);
-        for (size_t i = 0; i < as.packets.size();) {
-            auto p = as.packets[i].lock();
-            if (!p || !p->port) {
-                as.packets[i] = as.packets.back();
-                as.packets.pop_back();
-                continue;
-            }
-            // A target may have gained a cell since the pre-scan only under wait_mutex/ke lock; handle defensively.
-            ke::Guard extra(!need_ke && p->target->cell != nullptr);
-            if (p->target->signaled(nullptr) || p->target->releases() != p->releases) {
-                p->target->consume(nullptr);
-                p->tag = p->packet.tag = next_tag();
-                p->queued_on = p->port;
-                p->port->queue.push_back(p->packet);
-                wake_port(*p->port);
-                p->port.reset();
-                p->target.reset();
-                changed = true;
-                as.packets[i] = as.packets.back();
-                as.packets.pop_back();
-                continue;
-            }
-            ++i;
+        ke::Guard g(p->target->cell != nullptr);
+        if (p->target->signaled(nullptr) || p->target->releases() != p->releases) {
+            p->target->consume(nullptr);
+            p->tag = p->packet.tag = next_tag();
+            p->queued_on = p->port;
+            p->port->queue.push_back(p->packet);
+            wake_port(*p->port);
+            p->port.reset();
+            p->target.reset();
+            changed = true;
+            as.packets[i] = as.packets.back();
+            as.packets.pop_back();
+            continue;
         }
+        ++i;
     }
     for (size_t i = 0; i < as.factories.size();) {
         auto f = as.factories[i].lock();
@@ -391,8 +380,9 @@ bool async_port() {
 
 bool async_watches_cell(const ke::Cell* cell) {
     if (!cell) return false;
+    // A target may also change with an object that has the cell in its place (a console's input, a thread of another process).
     for (auto& weak : async().packets)
-        if (auto p = weak.lock(); p && p->port && p->target && p->target->cell == cell) return true;
+        if (auto p = weak.lock(); p && p->port && p->target && (p->target->cell == cell || (!p->target->cell && p->target->shared()))) return true;
     return false;
 }
 

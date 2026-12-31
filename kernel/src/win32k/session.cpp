@@ -247,9 +247,11 @@ void ShmEvent::notify_all() {
 
 void ShmEvent::wait(u32 seen, u64 ms) {
     timespec ts{static_cast<time_t>(ms / 1000), static_cast<long>(ms % 1000) * 1000000};
-    Waiting w;
     waiters.fetch_add(1, std::memory_order_seq_cst);
-    if (seq.load(std::memory_order_seq_cst) == seen) futex(&seq, FUTEX_WAIT, seen, &ts);
+    {
+        Waiting w;  // a thread of a process that ends stays in here: the event may be gone by then, with its queue
+        if (seq.load(std::memory_order_seq_cst) == seen) futex(&seq, FUTEX_WAIT, seen, &ts);
+    }
     waiters.fetch_sub(1, std::memory_order_relaxed);
 }
 
