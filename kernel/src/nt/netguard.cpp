@@ -33,9 +33,10 @@ bool offline(const sockaddr_storage* to) {
     if (!blocked) return false;
     static std::atomic<bool> logged_block{false};
     if (!env_offline && !logged_block.exchange(true))
-        PN_INFO("[net] network blocked by OS switch (wifi_on=%d, cell_on=%d, net='%s')",
+        PN_INFO("[net] network blocked by OS switch (wifi_on=%d, cell_on=%d, transport=%u)",
                 phone().wifi_os_enabled.load(std::memory_order_acquire),
-                phone().cellular_os_enabled.load(std::memory_order_acquire), phone().network_line);
+                phone().cellular_os_enabled.load(std::memory_order_acquire),
+                phone().network_kind.load(std::memory_order_acquire));
     if (to) {
         sockaddr_storage a = *to;
         const in_addr* v4 = v4_of(a);
