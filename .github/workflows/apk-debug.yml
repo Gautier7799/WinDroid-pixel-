@@ -98,12 +98,23 @@ jobs:
       - name: Kernel
         run: JOBS=$(nproc) kernel/scripts/build.sh
 
+      # The image the APK will ask for is resolved the same way as in the release workflow, so a build of a branch
+      # points at the release that holds windows.w10p instead of at one of this repository that never has it.
+      - name: Windows image
+        id: image
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          IMAGE_REPO: ${{ vars.W10M_IMAGE_REPO || 'WindySha/WinDroid' }}
+        run: scripts/detect_image_update.sh
+
       - name: App (debug)
         run: |
           cd app
           ./gradlew --no-daemon assembleDebug \
             -Pw10m.pack= \
-            -Pw10m.imageRepo="${{ github.repository }}" \
+            -Pw10m.imageRepo="${{ steps.image.outputs.image_repo }}" \
+            -Pw10m.imageTag="${{ steps.image.outputs.image_tag }}" \
             -Pw10m.updateRepo="${{ github.repository }}"
           APK=$(ls build/outputs/apk/debug/*.apk | head -n1)
           # Never accidentally bundle the full ~670 MB windows.w10p pack in CI APKs.
@@ -111,12 +122,22 @@ jobs:
           echo "APK=$PWD/$APK" >> "$GITHUB_ENV"
 
       - name: Verify
+        env:
+          IMAGE_REPO: ${{ steps.image.outputs.image_repo }}
+          IMAGE_TAG: ${{ steps.image.outputs.image_tag }}
+          IMAGE_ASSET: windows.w10p
         run: |
           set -euo pipefail
           # The build-tools this workflow installs, so that the check does not depend on which ones the image ships.
           BUILD_TOOLS="$ANDROID_HOME/build-tools/36.0.0"
           [ -x "$BUILD_TOOLS/apksigner" ] || BUILD_TOOLS="$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -n 1)"
           echo "build-tools: $BUILD_TOOLS"
+          echo "=== baked image settings"
+          grep -hE 'IMAGE_(REPO|TAG|ASSET)' app/build/generated/source/buildConfig/debug/run/w10m/app/BuildConfig.java
+          URL="https://github.com/${IMAGE_REPO}/releases/download/${IMAGE_TAG}/${IMAGE_ASSET}"
+          CODE="$(curl -sIL -o /dev/null -w '%{http_code}' "$URL")"
+          echo "image: $URL -> HTTP $CODE"
+          [[ "$CODE" == 200 ]] || { echo "::error::this APK would ask for $URL, which answers HTTP $CODE"; exit 1; }
           "$BUILD_TOOLS/apksigner" version
           mkdir -p out
           NAME="WinDroid-debug-$(git rev-parse --short HEAD)"

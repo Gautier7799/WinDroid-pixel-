@@ -38,6 +38,7 @@ jobs:
     timeout-minutes: 5
     outputs:
       needs_image: ${{ steps.detect.outputs.needs_image }}
+      image_repo: ${{ steps.detect.outputs.image_repo }}
       image_tag: ${{ steps.detect.outputs.image_tag }}
       prev_image_tag: ${{ steps.detect.outputs.prev_image_tag }}
       reason: ${{ steps.detect.outputs.reason }}
@@ -50,6 +51,8 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
+          # Where windows.w10p is published. A fork keeps the upstream one, whose release holds the image.
+          IMAGE_REPO: ${{ vars.W10M_IMAGE_REPO || 'WindySha/WinDroid' }}
           CURRENT_TAG: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || '' }}
         run: scripts/detect_image_update.sh
 
@@ -154,7 +157,7 @@ jobs:
           cd app
           ./gradlew --no-daemon assembleRelease \
             -Pw10m.pack= \
-            -Pw10m.imageRepo="${{ github.repository }}" \
+            -Pw10m.imageRepo="${{ needs.detect-image.outputs.image_repo }}" \
             -Pw10m.updateRepo="${{ github.repository }}" \
             -Pw10m.imageTag="$IMAGE_TAG"
           APK=$(ls build/outputs/apk/release/*-release.apk)

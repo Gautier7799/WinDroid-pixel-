@@ -69,7 +69,12 @@ Android takes an update only if it is signed with the key of the version before,
 | Workflow | When | What |
 | --- | --- | --- |
 | [`apk.yml`](../.github/workflows/apk.yml) | push to `main`, tags `v*`, pull requests, by hand | builds kernel and app **without Windows files**, checks that there are none in the APK, signs it, and keeps it with its SHA-256 as the run's artifact; a tag also makes a release |
+| [`apk-debug.yml`](../.github/workflows/apk-debug.yml) | push to `work/**`, by hand | builds the same kernel and app as a Debug APK with the debug key of the runner, checks that the image it asks for answers, and keeps it with its SHA-256 |
 | [`test.yml`](../.github/workflows/test.yml) | every push and pull request | unit tests of the crates, syntax of the scripts, and that neither Microsoft's files nor keys are in the tree |
+
+The image an APK asks for is the newest release of `WindySha/WinDroid` that holds `windows.w10p` (today `v0.7.6`), unless the repository
+variable `W10M_IMAGE_REPO` names another repository. A fork points at the image that is published there, not at a release of its own that
+never has it; `APK Debug` checks that the URL the APK will use answers before it uploads anything.
 
 Two repository secrets hold the key. Without them, as in a fork, a key made for that run signs the APK, and a tag makes no release.
 
