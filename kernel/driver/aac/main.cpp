@@ -923,21 +923,21 @@ public:
         AacInputDesc d{};
         HRESULT hr = parse_aac_input_type(mt, d);
         if (FAILED(hr)) return hr;
-        if (flags & MFT_SET_TYPE_TEST_ONLY) return S_OK;
-
+        uint32_t rate = 0, ch = 0;
+        if (flags & MFT_SET_TYPE_TEST_ONLY) {
+            NeAACDecHandle dec = open_decoder(d.asc, d.asc_len, rate, ch);
+            if (!dec) return MF_E_INVALIDMEDIATYPE;
+            NeAACDecClose(dec);
+            return S_OK;
+        }
+        // A type that is refused changes nothing: the one from before goes on.
+        if (!init_decoder_locked(d.asc, d.asc_len, rate, ch)) return MF_E_INVALIDMEDIATYPE;
         if (in_type_) in_type_->Release();
         in_type_ = mt;
         in_type_->AddRef();
         in_desc_ = d;
         in_payload_type_ = d.has_payload ? d.payload_type : 0u;
         in_payload_auto_ = !d.has_payload;
-
-        uint32_t rate = 0, ch = 0;
-        if (!init_decoder_locked(d.asc, d.asc_len, rate, ch)) {
-            in_type_->Release();
-            in_type_ = nullptr;
-            return MF_E_INVALIDMEDIATYPE;
-        }
         // Another format: the output type agreed on for the old one does not hold any longer.
         if (out_type_ && (rate != out_rate_ || ch != out_channels_)) out_type_->Release(), out_type_ = nullptr;
         out_rate_ = rate;
@@ -1106,27 +1106,34 @@ private:
         }
     }
 
-    // A new decoder for this AudioSpecificConfig; `rate` and `ch` are what comes out of it.
-    bool init_decoder_locked(uint8_t* asc, size_t asc_len, uint32_t& rate, uint32_t& ch) {
-        close_decoder_locked();
-        dec_ = NeAACDecOpen();
-        if (!dec_) return false;
-        NeAACDecConfigurationPtr cfg = NeAACDecGetCurrentConfiguration(dec_);
+    // A new decoder for this AudioSpecificConfig, or null; `rate` and `ch` are what comes out of it.
+    NeAACDecHandle open_decoder(uint8_t* asc, size_t asc_len, uint32_t& rate, uint32_t& ch) {
+        NeAACDecHandle dec = NeAACDecOpen();
+        if (!dec) return nullptr;
+        NeAACDecConfigurationPtr cfg = NeAACDecGetCurrentConfiguration(dec);
         cfg->outputFormat = FAAD_FMT_16BIT;
         cfg->defObjectType = LC;
-        cfg->defSampleRate = in_desc_.sample_rate;
         cfg->downMatrix = 0;
-        NeAACDecSetConfiguration(dec_, cfg);
+        NeAACDecSetConfiguration(dec, cfg);
 
         unsigned long r = 0;
         unsigned char c = 0;
-        if (NeAACDecInit2(dec_, asc, static_cast<unsigned long>(asc_len), &r, &c) < 0 || !r || !c) {
+        if (NeAACDecInit2(dec, asc, static_cast<unsigned long>(asc_len), &r, &c) < 0 || !r || !c) {
             if (err_logged_++ < 3) say("[pntaac-dec] NeAACDecInit2 failed asc=%02x%02x", asc[0], asc[1]);
-            close_decoder_locked();
-            return false;
+            NeAACDecClose(dec);
+            return nullptr;
         }
         rate = static_cast<uint32_t>(r);
         ch = static_cast<uint32_t>(c);
+        return dec;
+    }
+
+    // The same in place of the decoder there is, which stays when there is none for `asc`.
+    bool init_decoder_locked(uint8_t* asc, size_t asc_len, uint32_t& rate, uint32_t& ch) {
+        NeAACDecHandle dec = open_decoder(asc, asc_len, rate, ch);
+        if (!dec) return false;
+        close_decoder_locked();
+        dec_ = dec;
         core_asc_[0] = asc[0];
         core_asc_[1] = asc[1];
         return true;

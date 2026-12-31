@@ -185,12 +185,17 @@ static void* offer(void* t, const GUID* format, i32 payload) {
     }
 }
 
+static void* refused;  // a type to ask for before the sound: it must leave the decoder as it is
 static void decode(const char* what, void* in, const GUID* format, int as_frames) {
     void* t = make(&kDecoder);
     if (!t) return;
     i32 e = CALL(t, 15, 0, in, 0);
     void* out = e < 0 ? 0 : offer(t, format, -1);
     if (e < 0 || !out || (e = CALL(t, 16, 0, out, 0)) < 0) { say("%s: %x\n", what, e); return; }
+    if (refused) {
+        e = CALL(t, 15, 0, refused, 1);
+        say("a type it has no decoder for: %x when asked, %x when set\n", e, CALL(t, 15, 0, refused, 0));
+    }
     u32 size = 0;
     if (as_frames) {
         for (u32 i = 0; i < frames; ++i) give(t, raw + rawAt[i], rawAt[i + 1] - rawAt[i], i * 464399), take(t, heap, &size, sizeof heap, 0);
@@ -234,6 +239,18 @@ static void remux(void) {
     }
     say("raw to ADTS: %d frames, %d of them with a right header and the same content; payload %d\n", n, same, number(back, &kPayload));
     CALL(t, Release);
+}
+
+// Seven changed bytes with which FAAD2 as released divides by nought (fixed.h, ps_dec.c): on ARM32 that ended the program.
+static void divided(void) {
+    static const u16 kChanged[7][2] = {{85, 0x61}, {198, 0xac}, {238, 0xfc}, {253, 0x7f}, {255, 0x96}, {258, 0xb2}, {260, 0x28}};
+    u8 before[sizeof raw];
+    void* in = type_of(&kRawAac, 22050, 1);
+    memcpy(before, raw, sizeof raw);
+    for (u32 i = 0; i < 7; ++i) raw[kChanged[i][0]] = (u8)kChanged[i][1];
+    decode("with an energy of nought", in, &kPcm, 1);
+    memcpy(raw, before, sizeof raw);
+    CALL(in, Release);
 }
 
 // A recording: PCM to an .m4a file by Media Foundation's writer, then read back through whatever decoder it finds.
@@ -327,7 +344,7 @@ static u8* edge_memory(void) {
     VirtualProtect(p + Room, 0x1000, 1, &old);
     return p + Room;
 }
-static u32 dice = 78;  // reaches a frame for which FAAD2 divided by nought on ARM32
+static u32 dice = 78;
 static u32 any(u32 n) { dice ^= dice << 13; dice ^= dice >> 17; dice ^= dice << 5; return dice % n; }
 
 static void broken(u32 rounds, u32 seconds) {
@@ -466,9 +483,16 @@ void start(void) {
         CALL(in, SetU32, &kPayload, 1);
         decode("ADTS to PCM", in, &kPcm, 0);
         decode("ADTS to float", in, &kFloat, 0);
+        const u8 ssr[2] = {0x1b, 0x88};  // AAC with a scalable sampling rate, 22050 Hz, mono
+        refused = type_of(&kRawAac, 22050, 1);
+        CALL(refused, SetBlob, &kUserData, ssr, sizeof ssr);
+        decode("the sound after it", in, &kPcm, 0);
+        CALL(refused, Release);
+        refused = 0;
     }
     remux();
     if (!seconds) {
+        divided();
         record();
         empty(&kDecoder, "the decoder");
         empty(&kReMuxer, "the ReMuxer");

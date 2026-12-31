@@ -200,7 +200,7 @@ reason = "Windows' audio endpoint for recording: what the phone's microphone hea
 [[ours]]
 path = 'Windows\System32\pntaac.dll'
 source = 'work/build/driver/aac/pntaac.dll'
-sha256 = '19bcdfbbd4718faabb5dcd0807665080bbf1dcd6ee1c5e67c8f49380577de6b2'
+sha256 = '36925eabbe104a23e1d8a4ea462e4f95d7810e316f161c1f3233f583b07ca934'
 rights_of = 'Windows\System32\mfcore.dll'
 made_by = 'kernel/driver/aac/build.sh'
 reason = "open-source AAC Audio ReMuxer and Decoder MFT (FAAD2) so Voice Recorder can save and play back .m4a recordings"
@@ -208,7 +208,7 @@ reason = "open-source AAC Audio ReMuxer and Decoder MFT (FAAD2) so Voice Recorde
 [[ours]]
 path = 'Windows\SysArm32\pntaac.dll'
 source = 'work/build/driver/aac/arm/pntaac.dll'
-sha256 = '0544e37e9d96c20eda7212bf58318c4185e20dd51d128f61e72c0672e667cadc'
+sha256 = '7cc575f87f1773822dde5efb5b5d3b3ae42dfff8a016ff37785c61edad2cf4a7'
 rights_of = 'Windows\SysArm32\mfcore.dll'
 made_by = 'kernel/driver/aac/build.sh'
 reason = "32-bit AAC Audio ReMuxer and Decoder MFT (FAAD2) for 32-bit Media Foundation apps"

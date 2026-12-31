@@ -1835,7 +1835,7 @@ static void mount_all() {
     // - The decoder has a class of its own and is the one that Preferred names, as ours for H.264 is (video_registry). Microsoft's
     //   {32D186A7-218F-4C75-8876-DD77273A8999} stays registered as it is.
     // - The ReMuxer (ADTS <-> raw) is asked for by Microsoft's class id only, so that class is replaced: its InprocServer32 names
-    //   our file instead of MSAudDecMFT.dll. The project's owner decided so in PR 38. Microsoft's file is neither changed nor used.
+    //   our file instead of MSAudDecMFT.dll. The project's owner decided so for PR 38. Microsoft's file is neither changed nor used.
     // Only while our file is on the drive. Every process sets these values before the journal is open, so they are in memory and
     // never on the drive: without the file, Microsoft's path is there again at the next start.
     {

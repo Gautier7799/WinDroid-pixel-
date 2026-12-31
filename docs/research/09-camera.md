@@ -445,7 +445,7 @@ from Microsoft's `MSAudDecMFT.dll`, and that file is neither changed nor loaded 
 | Class | What it is | What is done |
 |---|---|---|
 | `{8C6D1E2A-4F3B-4A79-9E51-2D7A0C8B6E41}` | our decoder, AAC to PCM or float | a class of our own, named by `Transforms\Preferred`, so that it is the first one. Microsoft's decoder `{32D186A7-…}` stays registered and comes second |
-| `{BBA922ED-0AB7-40A7-9E69-495984866A23}` | the ReMuxer, between AAC with ADTS headers and raw AAC as in `.m4a` | **this is Microsoft's class, and ours stands in its place**: `InprocServer32` names `pntaac.dll`. The writer of `.m4a` files asks for this class only. The project's owner decided so in pull request 38 |
+| `{BBA922ED-0AB7-40A7-9E69-495984866A23}` | the ReMuxer, between AAC with ADTS headers and raw AAC as in `.m4a` | **this is Microsoft's class, and ours stands in its place**: `InprocServer32` names `pntaac.dll`. The writer of `.m4a` files asks for this class only. The project's owner decided so for pull request 38 |
 
 The values are in memory only, and only while the file is on the drive. On a drive that had run with `pntaac.dll`, Microsoft's path was back at the next start
 without it, and the journal had no trace of ours. [measured, 64 and 32 bit]
