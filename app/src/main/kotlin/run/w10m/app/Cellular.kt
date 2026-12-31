@@ -451,12 +451,14 @@ class Cellular(private val context: Context) {
             return Snapshot(
                 slot = 0,
                 simPresent = simPresent,
-                inService = dataUp || hasSimHardware,
+                // Without READ_PHONE_STATE, Android does not expose RF signal or RAT.
+                // Report only the facts available from ConnectivityManager; never invent LTE/full bars.
+                inService = dataUp,
                 dataConnected = dataUp,
                 isDefaultData = dataUp,
-                bars = if (dataUp || hasSimHardware) 4 else 0,
-                dbm = if (dataUp || hasSimHardware) -75 else -113,
-                radioType = if (dataUp) TYPE_LTE else TYPE_NONE,
+                bars = 0,
+                dbm = -113,
+                radioType = TYPE_NONE,
                 netMccmnc = runCatching { base?.networkOperator.orEmpty() }.getOrDefault(""),
                 carrier = opName ?: if (simPresent) "Cellular" else "",
                 hasPhonePermission = false,
@@ -502,12 +504,19 @@ class Cellular(private val context: Context) {
     private fun cleanToken(s: String): String =
         s.takeIf { it.isNotBlank() && it.none(Char::isWhitespace) } ?: "-"
 
-    private fun toHex(s: String): String =
-        s.takeIf { it.isNotBlank() }
-            ?.toByteArray(Charsets.UTF_8)
-            ?.take(30)
-            ?.joinToString("") { "%02X".format(it) }
-            ?: "-"
+    private fun toHex(s: String): String {
+        if (s.isBlank()) return "-"
+        // Keep UTF-8 sequences whole: the kernel decodes this token as a carrier label.
+        var end = s.length
+        while (end > 0) {
+            if (s.substring(0, end).toByteArray(Charsets.UTF_8).size <= 30) break
+            end--
+            if (end > 0 && Character.isHighSurrogate(s[end - 1])) end--
+        }
+        return s.substring(0, end).toByteArray(Charsets.UTF_8)
+            .joinToString("") { "%02X".format(it) }
+            .ifEmpty { "-" }
+    }
 
     fun radioLabel(type: Int, ca: Boolean = false): String = when (type) {
         TYPE_GPRS -> "2G"
