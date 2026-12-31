@@ -2,21 +2,27 @@
 
 Versions before 0.7.3 were never published; they are listed so that the numbers make sense.
 
-## 0.7.10
+## 0.8.0
 
-- **Camera and Camera+ open again when the GPU draws apps**: no more `0x887A0004`. Preview, photos and changing the camera work.
-- **Windows' own Camera records videos**, with sound: no more `0xA00F425D`. Android asks for the microphone at the first one. The phone encodes
+- **The gear for the settings is in Windows' bar now, right of the search key**: it shows itself for 5 seconds at the start. Later, tap its
+  place: it is there for 3 seconds, and a tap on it opens the settings. It comes and goes with the bar. The settings look like a page of Windows, have a
+  search, and Windows' three keys below.
+- **Windows' own Camera records videos with sound**: no more `0xA00F425D`. Android asks for the microphone at the first one. The phone encodes
   them, which makes them much smoother than with Windows' own encoder. Other Windows programs can record sound, too.
-- **Videos play in Photos, File Explorer and Movies & TV**, those of Camera and other H.264 files, with small pictures of them in the lists. The phone
-  decodes them.
-- **AAC sound**: `.m4a` and `.aac` files can be recorded and played, for Voice Recorder and other apps, by a decoder of our own.
-- **No more black screen for a second or two** in Word, Camera and other apps when the GPU draws apps.
-- **Missing text is back**: Excel's column letters and lower row numbers, and in some environments Word's text and some icons.
+- **Videos and AAC sound play**: H.264 videos in Photos, File Explorer and Movies & TV, with small pictures of them in the lists; the phone decodes
+  them. `.m4a` and `.aac` files can be recorded and played, for Voice Recorder and other apps.
+- **Repairs for drawing apps with the GPU**: Camera and Camera+ open again (`0x887A0004`), no more black screen for a second or two in Word and other
+  apps, and missing text is back, such as Excel's column letters.
+- **Wi-Fi page, vibration and motion sensors**: Windows' Wi-Fi page shows the phone's networks and opens Android's list to choose one. Programs can make the
+  phone vibrate. They can read its motion sensors if you allow it (Settings > System).
+- **Full screen**: Windows can use the phone's own resolution instead of 16:9, on request up to the camera (Settings > System; off at first, experimental).
+- **Restart Windows and pin WinDroid** from Settings > System. While Windows starts or ends, its own words for that are shown.
 - **Windows no longer stays black after an update** that was installed while it was running.
-- **WinDroid's settings look like a page of Windows**: the same place and size, the same status bar, and Windows' three keys below, with a search
-  for settings. The keys can be swiped away and back, and Windows' own follow.
-- **The settings' gear is in Windows' bar now**, to the right of the search key. It shows itself for 5 seconds at the start; later, tap its place and
-  it is there for 3 seconds. It comes and goes with the bar.
+- **Apps for Windows Phone 7 and 8 go on where they were** when they are opened again from Start.
+- **32-bit programs**: some run faster, and compiling them ahead can be skipped.
+- Windows' pages Storage and About show the right values, and connections no longer wait for IPv6 where it leads nowhere.
+
+The test versions of 0.8.0 were called 0.7.10-beta1 to beta5.
 
 ## 0.7.9
 

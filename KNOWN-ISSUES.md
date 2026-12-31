@@ -1,6 +1,6 @@
 # Known issues
 
-State of 0.7.10. "Tested" means virtual machines with Android 12 and 16 unless a phone is named.
+State of 0.8.0. "Tested" means virtual machines with Android 12 and 16 unless a phone is named.
 
 ## Will not work
 
@@ -17,20 +17,20 @@ State of 0.7.10. "Tested" means virtual machines with Android 12 and 16 unless a
 - **Android ends an app's child processes beyond 32**, and Windows with them. Turn on *Disable child process restrictions* in the
   developer options; the app leads there. Without it WinDroid keeps its processes few, and closes apps in the background sooner.
 - Android 12, and some phones with 13, have no switch for that; it takes a command over adb, which the app shows.
-- The picture is always 1440x2560, the only size that this Windows has pictures for, and is scaled to the screen, with black
-  borders.
+- The picture is 1440x2560, the only size that this Windows has pictures for, and is scaled to the screen, with black borders. *Use native device
+  resolution* (Settings → System) fills the screen; it is experimental, and some pages of Windows may look odd with it.
 
 ## Windows
 
-- **Sound** starts with the second start of Windows; the app says so after the first setup. Recording works since 0.7.10; Android asks for
+- **Sound** starts with the second start of Windows; the app says so after the first setup. Recording works since 0.8.0; Android asks for
   the microphone when a program records for the first time, and without a yes the sound is silence.
 - **Wi-Fi**: Windows' Wi-Fi page shows the phone's networks. Choosing one, or switching Wi-Fi, opens Android's own list, and Windows follows. This
   has been tested in a virtual machine only, not with real Wi-Fi.
 - **Camera**: Camera+ takes pictures. Windows' own Camera does so in virtual machines and on a Pixel 10. On a Galaxy S26 with 0.7.9 both failed
-  with `887a0004` when the GPU draws apps; the repair in 0.7.10 has not been confirmed on that phone yet. Video works since
-  0.7.10, tested on a Pixel 10, and the phone encodes it: about 20 pictures a second at 1920x1080 there, and about 15 in the dark, where the phone's
+  with `887a0004` when the GPU draws apps; the repair in 0.8.0 has not been confirmed on that phone yet. Video works since
+  0.8.0, tested on a Pixel 10, and the phone encodes it: about 20 pictures a second at 1920x1080 there, and about 15 in the dark, where the phone's
   camera gives no more. Where the phone cannot encode a size, Windows does it in software, with about 5 to 10. Photos, File Explorer and
-  Movies & TV play them since 0.7.10, and other H.264 videos; WMV does not play. Large videos are shown with 6 to 8 pictures a second on the
+  Movies & TV play them since 0.8.0, and other H.264 videos; WMV does not play. Large videos are shown with 6 to 8 pictures a second on the
   Pixel, without falling behind, as Windows scales them in software. Windows' own stores a photo taken with the
   phone upright lying on its side, as Windows does not learn how the phone is held; Camera+ turns it. Windows' privacy switch for the camera stops
   ordinary apps, not ones that try to get around it.

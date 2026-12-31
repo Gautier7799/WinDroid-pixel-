@@ -108,7 +108,7 @@ once that is stable, PocketNT's Vulkan display driver is connected for speed.
 **Scope of the GPU driver (decided)**: only for StartHost.exe; the other processes (including dwm) still use WARP. Since 2026-12-29 the
 driver also works for 32-bit programs and for textures between processes, and `POCKETNT_GPU` can name programs or say `apps`. From 0.7.9 on
 the app has a second switch for that, "Draw apps and DWM with the GPU", off by default: each program costs one process more. What apps
-needed beyond that came with 0.7.10; of phones, a Pixel 10 has been tried (07-graphics.md sections 13.19 and 13.20). For a frame
+needed beyond that came with 0.8.0; of phones, a Pixel 10 has been tried (07-graphics.md sections 13.19 and 13.20). For a frame
 similar to Start, WARP needs 11 to 14 milliseconds and 53 to 64 milliseconds of CPU time; the driver on a VM (the Mac's GPU) needs
 2.1 to 2.3 milliseconds and about 3.4 milliseconds of CPU time [measured; does not stand for the speed of a phone's GPU].
 The biggest unknown is whether a picture drawn by the driver can be opened by dwm's WARP; that is verified first. When the phone
@@ -328,7 +328,7 @@ AudioSes, AudioSrv, AudioEndpointBuilder, PhoneAudioSvc, audiodg) are all kept a
 The lowest layer uses Windows' own mechanism: we write an "audio endpoint plug-in", loaded by audiodg, which hands the mixed sound
 to the app through shared memory, and the app plays it with AAudio; the separate `pntsound` process is dropped.
 The Plug and Play part of the kernel (`nt/pnp.cpp`) has to be able to report this device; at present it always answers "no
-device". Output only at first; recording came with 0.7.10 (02 §26).
+device". Output only at first; recording came with 0.8.0 (02 §26).
 `EnableProtectedAudioDG` stays as in the image (not set); programs that require a protected audio path get Windows' own refusal.
 The volume keys go to Windows while Windows' screen is in front. Android allows only 32 child processes for all apps together, so
 sound must not raise the peak of 28 at the first start.

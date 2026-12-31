@@ -30,9 +30,10 @@ IMAGE_PATHS=(
 )
 
 # Up to this commit the changes to IMAGE_PATHS were looked at by hand, and the last published image is still the right one:
-# full.toml has new pntd3d.dll checksums and the 32-bit one, and app/overlay/ brings both files to every installation.
+# full.toml has new checksums (pntd3d, pntcamera) and new files (pntmic, pntvideo, pntaac), and app/overlay/ brings all of them to every
+# installation; each file there was compared with its checksum in full.toml.
 # Without this a tag would point the app at an image that nobody has published. It is ignored once a newer image is out.
-IMAGE_CHECKED_AT="e80928073fbf77b71ccf8bbcea4c1bee41d1f46e"
+IMAGE_CHECKED_AT="2b7f43618593da1690db7a1a00bdc0d29d52e471"
 
 # Resolve owner/repo.
 REPO="${GH_REPO:-}"
