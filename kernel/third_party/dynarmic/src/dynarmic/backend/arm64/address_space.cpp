@@ -134,6 +134,7 @@ void AddressSpace::ClearCache() {
     code.set_offset(prelude_info.end_of_prelude);
 }
 
+// PocketNT: for an app that is suspended.
 size_t AddressSpace::ReleaseCacheMemory() {
     const size_t used = GetUsedSize();
     const size_t prelude = static_cast<size_t>(prelude_info.end_of_prelude);

@@ -141,6 +141,7 @@ struct Jit::Impl final {
         current_address_space.ClearCache();
     }
 
+    // PocketNT: see AddressSpace.
     size_t ReleaseCacheMemory() {
         ASSERT(!jit_interface->is_executing);
         return current_address_space.ReleaseCacheMemory();

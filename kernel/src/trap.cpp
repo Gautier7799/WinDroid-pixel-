@@ -29,7 +29,6 @@
 #include "nt/keywatch.hpp"
 #include "syscall.hpp"
 #include "vm.hpp"
-#include "wow/aot.hpp"
 #include "wow/wow.hpp"
 #include "win32k/session.hpp"
 
@@ -757,7 +756,7 @@ void freeze_threads() {
     for (auto& th : all)
         if (th.get() != t_self && !stop_thread(*th, lk, 1000)) PN_INFO("[thread] %llu does not stop", (unsigned long long)th->tid);
     lk.unlock();
-    wow::aot_trim();
+    // Whoever stopped holds neither a translator nor one of our locks, and who is still in a call gives them back.
     wow::trim_jit();
 #if defined(M_PURGE_ALL)
     if (!mallopt(M_PURGE_ALL, 0)) {

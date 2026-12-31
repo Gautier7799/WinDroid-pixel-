@@ -821,37 +821,13 @@ void aot_flush() {
         std::vector<Dynarmic::A32::AotBlock> batch;
         batch.swap(g_pending);
         lk.unlock();
-        if (!batch.empty()) {
-            persist_batch(std::move(batch));
-            batch.clear();
-            batch.shrink_to_fit();
-#if defined(__ANDROID__) && defined(M_PURGE_ALL)
-            if (!mallopt(M_PURGE_ALL, 0)) {
-#ifdef M_PURGE
-                mallopt(M_PURGE, 0);
-#endif
-            }
-#elif defined(__ANDROID__) && defined(M_PURGE)
-            mallopt(M_PURGE, 0);
-#endif
-        }
+        if (!batch.empty()) persist_batch(std::move(batch));
         return;
     }
     if (g_pending.empty() && !g_flushing) return;
     g_flush_now = true;
     g_save_cv.notify_one();
     g_save_cv.wait_for(lk, std::chrono::seconds(5), [] { return g_pending.empty() && !g_flushing; });
-}
-
-void aot_trim() {
-    const size_t n = std::min(g_module_count.load(std::memory_order_acquire), kMaxTrackedModules);
-    size_t trimmed_bytes = 0;
-    for (size_t i = 0; i < n; ++i) {
-        AotModule* m = g_module_slots[i];
-        if (!m || !m->map_base || !m->map_size) continue;
-        if (madvise(const_cast<u8*>(m->map_base), m->map_size, MADV_DONTNEED) == 0) trimmed_bytes += m->map_size;
-    }
-    if (trimmed_bytes) PN_INFO("[aot] trimmed %zu MB of clean cache pages on suspend", trimmed_bytes >> 20);
 }
 
 // ---- Offline AOT pre-compiler CLI (`--aot`) ----

@@ -418,7 +418,7 @@ struct MemoryBlock {
     u64 size = 0;
 };
 std::vector<MemoryBlock> g_blocks;
-constexpr u64 kBlock = 16u << 20;
+constexpr u64 kBlock = 16u << 20, kWarm = 64u << 20;
 
 Piece take_memory(const VkMemoryRequirements& r) {
     u32 t = memory_type(r.memoryTypeBits, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT);
@@ -477,9 +477,9 @@ void give_memory(const Piece& p) {
         if (auto before = it - 1; before->first + before->second == it->first) before->second += it->second, m.free.erase(it);
     if (m.free.size() == 1 && m.free[0].second == m.size) {
         // Keep one empty block per memory type warm so transient UI surfaces (e.g. Action Center)
-        // don't thrash vkAllocateMemory/vkFreeMemory on every open/close. Not the block of one large image: it would
-        // stay for as long as this process runs.
-        bool let_go = m.size > kBlock;
+        // don't thrash vkAllocateMemory/vkFreeMemory on every open/close; a surface of the whole screen has a block of its
+        // own. Not that of a very large image. After 2 s without work the warm ones go too, see run.
+        bool let_go = m.size > kWarm;
         for (auto& o : g_blocks)
             if (&o != &m && o.memory && o.type == m.type && o.free.size() == 1 && o.free[0].second == o.size) {
                 let_go = true;
