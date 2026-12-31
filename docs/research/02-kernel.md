@@ -769,7 +769,11 @@ reason = "guest services of Hyper-V"
   PhoneProvisioner sleeps again and again in `coredpus.dll` → `configmanager2.dll`, and `WNF_DEVM_PROVISIONING_COMPLETE` is never
   published, while the service table looks perfectly normal. Leaving it on demand is enough. [measured] After every change of the
   list of disabled services these gate states have to be checked, not only the service table.
-- MEDIADATASVC, NetSetupSvc and WSearch are `disabled` already and stay so (MEDIADATASVC waits for ARM32).
+- NetSetupSvc and WSearch are `disabled` already and stay so. MEDIADATASVC (ARM32) was too, until ARM32 programs ran, and is on
+  demand now: `ZMediaLib_Client.dll` starts it when a program asks for the media library, and with the service disabled XNA's
+  `Media_Initialize` fails with 80070422. Its package says 2, which would start it at every boot. The kernel changes 4 to 3 on
+  drives of older images. [measured, virtual machine] It runs in the 32-bit `svchost.exe`, 35 MB (Pss), and uses no processor time
+  while nobody asks (test `medialib32`).
 - Audio (AudioEndpointBuilder, Audiosrv, PhoneAudioSvc), Dhcp, NlaSvc, CDPSvc and WLID2MSA stay on demand: Start or Settings may
   need them later, which was not judged here.
 - PhoneSvc used to be in the list above too, which was wrong (see the table in "Startup and services"). It needs: its original

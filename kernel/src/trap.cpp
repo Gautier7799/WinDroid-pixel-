@@ -11,6 +11,7 @@
 #include <unistd.h>
 
 #include <cstdio>
+#include <malloc.h>
 #include <string>
 #include <semaphore.h>
 #include <vector>
@@ -754,6 +755,18 @@ void freeze_threads() {
     if (!frozen) return wake_waiters();
     for (auto& th : all)
         if (th.get() != t_self && !stop_thread(*th, lk, 1000)) PN_INFO("[thread] %llu does not stop", (unsigned long long)th->tid);
+    lk.unlock();
+    // Whoever stopped holds neither a translator nor one of our locks, and who is still in a call gives them back.
+    wow::trim_jit();
+#if defined(M_PURGE_ALL)
+    if (!mallopt(M_PURGE_ALL, 0)) {
+#ifdef M_PURGE
+        mallopt(M_PURGE, 0);
+#endif
+    }
+#elif defined(M_PURGE)
+    mallopt(M_PURGE, 0);
+#endif
 }
 
 static bool current_context(Thread& th, Context& out) {

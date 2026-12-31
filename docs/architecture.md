@@ -61,7 +61,7 @@ of it, or a critical one dies, Windows starts anew, as a phone would.
 
 | Device | In Windows | On Android |
 | --- | --- | --- |
-| Screen | the primary surface of `dwm` | shared memory, presented by `crates/w10m-screen` via EGL/GLES 3.0 (128-row banded texture uploads and shader BGRA→RGBX swizzle, with CPU NEON fallback), only what has changed |
+| Screen | the primary surface of `dwm` | shared memory, presented by `crates/w10m-screen` via EGL/GLES 3.0 (`AHardwareBuffer`s as textures on a phone's GPU, 128-row banded texture uploads and shader BGRA→RGBX swizzle on virtual ones, with CPU NEON fallback), only what has changed |
 | Touch, keys | HID digitizer, virtual keys | the app's view |
 | Speaker (10) | an endpoint plug-in in `audiodg`, `driver/speaker` | a ring in shared memory, AAudio, `crates/w10m-sound` |
 | Microphone (02, section 26) | an endpoint plug-in in `audiodg`, `driver/microphone` | AAudio input, open only while a program records, `crates/w10m-sound` |

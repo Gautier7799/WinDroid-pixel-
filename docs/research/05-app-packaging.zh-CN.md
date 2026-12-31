@@ -191,10 +191,16 @@ adb shell run-as run.w10m.app cat files/kernel.log
 导致画面错位（先前硬件画布看到早 4096 字节、改为 1440×2560 后早 8192 字节，单次整帧 `glTexImage2D`/`glTexSubImage2D`
 则早 12,288 字节即 3 页，偏右 192 像素、偏下 2 行）。
 `crates/w10m-screen` 现通过 EGL / OpenGL ES 3.0 呈现在固定 1440×2560 的表面上（由系统合成器缩放到视图，避免视图尺寸变化时
-静止画面变糊）：先用 `glTexImage2D(..., NULL)` 分配或幽灵化（orphan）纹理存储，再对整帧和局部更新都按每次 128 行分段调用
+静止画面变糊）。画面送到 GPU 有两条路径，由 `GL_RENDERER` 决定。虚拟和软件 GPU（`renderer_uses_banded_upload`；虚拟机自称
+“ANGLE (Apple, …”）上，先用 `glTexImage2D(..., NULL)` 分配或幽灵化（orphan）纹理存储，再对整帧和局部更新都按每次 128 行分段调用
 `glTexSubImage2D` 上传（在虚拟机上逐像素准确【实测】），由 `highp` 片段着色器在 GPU 上完成 BGRA→RGBX 通道互换，
-并设 `eglSwapInterval(0)`（由 DWM 经显示时钟控制节拍）。当 EGL/GLES 不可用时，自动回退到 CPU NEON `ANativeWindow_lock`
-复制路径。别的代码若在虚拟机里看到同样的错位，先怀疑大尺寸单次 GPU 上传。
+并设 `eglSwapInterval(0)`（由 DWM 经显示时钟控制节拍）。
+在手机的 GPU 上，CPU 把已经互换红蓝的画面（NEON，整帧用非临时存储 `stnp`）直接写进三个 `AHardwareBuffer` 之一，它们经
+`EGLImageKHR` 就是纹理，驱动不再自己复制一份。变化达到画面一半或更多时，整幅写进下一个缓冲；较小的变化写进上次画的那个缓冲，
+先等它的原生栅栏（native fence）发出信号。栅栏不能省：去掉后 379 帧中有 89 帧混进了下一帧的像素（PowerVR，GPU 保持忙碌）【实测】；
+驱动给不出栅栏时改用 `glFinish`。缓冲分配或锁定失败时，改用分段上传。
+当 EGL/GLES 不可用时，自动回退到 CPU NEON `ANativeWindow_lock` 复制路径。
+别的代码若在虚拟机里看到同样的错位，先怀疑大尺寸单次 GPU 上传。
 
 **每帧的开销**（虚拟机，1440×2560，release 编译的本机库）【实测】：
 
@@ -202,12 +208,16 @@ adb shell run-as run.w10m.app cat files/kernel.log
 |---|---|---|
 | 更早：`copyPixels` 到 Bitmap，再用软件画布加颜色矩阵画 | 6.3–8.6 ms | 同左，总是整幅 |
 | CPU 回退：`ANativeWindow_lock` 带脏矩形，NEON 换红蓝，只复制变化的部分 | 0.7–2.5 ms | 0.06–0.19 ms |
-| 现在：EGL/GLES 3.0，128 行分段 `glTexSubImage2D` 上传 + `highp` 着色器 BGRA→RGBX | 5.2–6.0 ms（虚拟机） | 0.45 ms（虚拟机） |
+| 现在（虚拟机里）：EGL/GLES 3.0，128 行分段 `glTexSubImage2D` 上传 + `highp` 着色器 BGRA→RGBX | 5.2–6.0 ms（虚拟机） | 0.45 ms（虚拟机） |
 
 - CPU 路径在测试虚拟机上等待空闲缓冲另需 40–50 ms，因为其显示固定为 20 Hz（`dumpsys SurfaceFlinger --latency` 报告周期 50 ms）。
   GL 路径使用 `eglSwapInterval(0)`，不在 VSync 阻塞，统计计数的是提交帧而非显示帧。来得比显示快的变化合并成一次。
-- 在真机 GPU（如 Adreno）上，GLES 路径省去 CPU 端的 BGRA→RGBX 复制和 `ANativeWindow_lock` 缓冲等待；虚拟机数据反映的是虚拟化 GPU
-  上传开销，不代表真机表现。
+- 虚拟机数据反映的是虚拟化 GPU 上传开销，不代表真机表现。在 Pixel 10（PowerVR，用这份代码每秒画 60 帧的测试程序）上，每帧耗费整个
+  进程（含驱动线程）的 CPU 时间【实测】：整帧变化，分段上传 16.9 ms，`AHardwareBuffer` 7.3 ms；400×300 变化，5.2 和 3.0 ms。
+  输出的像素相同。在 Adreno 750 上，作者测得整帧为 8.7 和 1.6 ms。
+- 代价是内存：每个缓冲与画面一样大，1440×2560 时为 14.7 MB。第二、第三个只在整帧连续变化时才分配，但之后一直保留：比分段上传多
+  29.5 MB【实测】。表面消失时全部释放，因此应用在后台时也不占用。
+- 虚拟机里用改过的 `AHardwareBuffer` 画一次要 4 ms，与变化大小无关【实测】，所以那里用分段上传更好。
 - 查看：`adb shell setprop log.tag.W10M.frames DEBUG`，日志每 2 秒一行。
 
 应用启动时总是完整开机（`--boot`）；`files/start` 里的程序在开机之外另外启动，供开发用。
