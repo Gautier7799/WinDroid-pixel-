@@ -7,6 +7,7 @@
 
 #include "log.hpp"
 #include "nt/motion.hpp"
+#include "nt/ril.hpp"
 #include "nt/power.hpp"
 #include "nt/wifi.hpp"
 
@@ -55,6 +56,20 @@ size_t primary_cellular_slot() {
 
 static bool cellular_line(const char* text) {
     Phone& p = phone();
+    if (std::strncmp(text, "callres ", 8) == 0) {
+        int slot = 0, token = 0;
+        char result[8] = {};
+        if (std::sscanf(text + 8, "%d %d %7s", &slot, &token, result) == 3)
+            ril_host_call_result(static_cast<size_t>(std::max(slot, 0)), static_cast<u32>(token),
+                                 std::strcmp(result, "ok") == 0);
+        return true;
+    }
+    if (std::strncmp(text, "call ", 5) == 0) {
+        int slot = 0, status = 0;
+        if (std::sscanf(text + 5, "%d %d", &slot, &status) == 2)
+            ril_host_call_state(static_cast<size_t>(std::max(slot, 0)), static_cast<u32>(status));
+        return true;
+    }
     if (std::strncmp(text, "toggle ", 7) == 0) {
         const bool on = text[7] != '0';
         const bool prev = p.cellular_os_enabled.exchange(on, std::memory_order_acq_rel);

@@ -546,7 +546,14 @@ class SettingsActivity : Activity() {
             command(R.string.network_manage, 12) { openNetwork() }
             cellularStatus = look.text(13f, look.soft)
             cellularPermButton = look.button(R.string.cellular_grant_permission) {
-                requestPermissions(arrayOf(Manifest.permission.READ_PHONE_STATE), REQ_PHONE_STATE)
+                requestPermissions(
+                    arrayOf(
+                        Manifest.permission.READ_PHONE_STATE,
+                        Manifest.permission.CALL_PHONE,
+                        Manifest.permission.ANSWER_PHONE_CALLS,
+                    ),
+                    REQ_PHONE_STATE,
+                )
             }
             toggle(R.string.cellular_data_toggle, R.string.cellular_data_about, session.cellular.enabled) { on ->
                 session.cellular.enabled = on

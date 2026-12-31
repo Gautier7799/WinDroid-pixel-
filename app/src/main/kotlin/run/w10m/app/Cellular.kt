@@ -2,13 +2,16 @@ package run.w10m.app
 
 import android.Manifest
 import android.content.Context
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.ConnectivityManager
+import android.net.Uri
 import android.net.Network
 import android.net.NetworkCapabilities
 import android.net.NetworkRequest
 import android.os.Build
 import android.os.Handler
+import android.telecom.TelecomManager
 import android.telephony.AccessNetworkConstants
 import android.telephony.CellIdentityGsm
 import android.telephony.CellIdentityLte
@@ -201,6 +204,7 @@ class Cellular(private val context: Context) {
         listenNetwork()
         refreshSlots()
         sendRaw("C toggle ${if (enabled) 1 else 0}")
+        runCatching { telephony?.registerTelephonyCallback(main::post, callListener) }
         publishAll()
     }
 
@@ -208,6 +212,7 @@ class Cellular(private val context: Context) {
         if (tell == null) return
         tell = null
         sendRaw = null
+        runCatching { telephony?.unregisterTelephonyCallback(callListener) }
         cellCallback?.let { runCatching { connectivity.unregisterNetworkCallback(it) } }
         cellCallback = null
         cellNetwork = null
@@ -229,8 +234,86 @@ class Cellular(private val context: Context) {
 
     /** Handles kernel-to-app cellular commands (e.g. `C panel`). */
     fun take(line: String) {
-        if (line == "C panel") main.post { onPanel() }
+        when {
+            line == "C panel" -> main.post { onPanel() }
+            line.startsWith("C dial ") -> {
+                val parts = line.split(' ')
+                if (parts.size >= 5) {
+                    val slot = parts[2].toIntOrNull() ?: return
+                    val token = parts[3].toIntOrNull() ?: return
+                    val number = parts[4]
+                    main.post { placeCall(slot, token, number) }
+                }
+            }
+            line.startsWith("C answer ") -> {
+                val parts = line.split(' ')
+                if (parts.size >= 4) {
+                    val slot = parts[2].toIntOrNull() ?: return
+                    val token = parts[3].toIntOrNull() ?: return
+                    main.post { answerCall(slot, token) }
+                }
+            }
+            line.startsWith("C hangup ") -> {
+                val parts = line.split(' ')
+                if (parts.size >= 4) {
+                    val slot = parts[2].toIntOrNull() ?: return
+                    val token = parts[3].toIntOrNull() ?: return
+                    main.post { hangUpCall(slot, token) }
+                }
+            }
+        }
     }
+
+    /** Android's Telecom reports one state for the phone: ringing, off the hook, or no call. */
+    private val callListener = object : TelephonyCallback(), TelephonyCallback.CallStateListener {
+        override fun onCallStateChanged(state: Int) {
+            val told = when (state) {
+                TelephonyManager.CALL_STATE_RINGING -> 3
+                TelephonyManager.CALL_STATE_OFFHOOK -> 4
+                else -> 5
+            }
+            tell?.invoke("C call 0 $told")
+        }
+    }
+
+    private fun report(slot: Int, token: Int, ok: Boolean) {
+        tell?.invoke("C callres $slot $token ${if (ok) "ok" else "fail"}")
+    }
+
+    private fun placeCall(slot: Int, token: Int, number: String) {
+        val ok = if (number.isEmpty() || number.any { it !in "0123456789+*#" }) {
+            false
+        } else {
+            runCatching {
+                if (!granted(Manifest.permission.CALL_PHONE)) throw SecurityException("CALL_PHONE")
+                context.startActivity(
+                    Intent(Intent.ACTION_CALL, Uri.fromParts("tel", number, null))
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                )
+                true
+            }.getOrDefault(false)
+        }
+        report(slot, token, ok)
+    }
+
+    private fun answerCall(slot: Int, token: Int) {
+        val ok = runCatching {
+            if (!granted(Manifest.permission.ANSWER_PHONE_CALLS)) throw SecurityException("ANSWER_PHONE_CALLS")
+            context.getSystemService(TelecomManager::class.java).acceptRingingCall()
+        }.isSuccess
+        report(slot, token, ok)
+    }
+
+    private fun hangUpCall(slot: Int, token: Int) {
+        val ok = runCatching {
+            if (!granted(Manifest.permission.ANSWER_PHONE_CALLS)) throw SecurityException("ANSWER_PHONE_CALLS")
+            context.getSystemService(TelecomManager::class.java).endCall()
+        }.isSuccess
+        report(slot, token, ok)
+    }
+
+    private fun granted(permission: String): Boolean =
+        context.checkSelfPermission(permission) == PackageManager.PERMISSION_GRANTED
 
     private fun listenNetwork() {
         cellCallback?.let { runCatching { connectivity.unregisterNetworkCallback(it) } }

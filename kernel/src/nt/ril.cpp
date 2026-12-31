@@ -5,6 +5,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <deque>
+#include <map>
 #include <mutex>
 #include <thread>
 #include <vector>
@@ -12,6 +13,7 @@
 #include "../log.hpp"
 #include "../phone.hpp"
 #include "../vm.hpp"
+#include "../win32k/host.hpp"
 #include "afd.hpp"
 
 namespace pn {
@@ -21,6 +23,7 @@ namespace {
 constexpr u32 kNotifySlotInfoChanged = 0x10000104u;
 constexpr u32 kNotifyRegStatusChanged = 0x1000010Du;
 constexpr u32 kNotifySignalQuality = 0x10000114u;
+constexpr u32 kNotifyCallProgressInfo = 0x10000118u;
 
 #pragma pack(push, 1)
 struct RilAccessTechnology {
@@ -89,7 +92,31 @@ struct RilAddress {
     char16_t wszAddress[256];
 };
 static_assert(sizeof(RilAddress) == 0x210);
+
+// RILCALLINFO_V2 as CellularAPI.dll reads it (0x65C B).
+struct RilCallInfoV2 {
+    u32 cbSize;
+    u32 dwParams;
+    u32 dwExecutor;
+    u32 dwID;
+    u32 dwDirection;
+    u32 dwStatus;
+    u32 dwType;
+    u32 dwMultiparty;
+    RilAddress raAddress;
+    u8 rest[0x65C - 0x230];
+};
+static_assert(sizeof(RilCallInfoV2) == 0x65C);
 #pragma pack(pop)
+
+// A RIL request that can only be answered once Android has acted: the host does it and answers by a line.
+struct PendingHost {
+    enum Kind { kDial, kAnswer, kHangup } kind = kDial;
+    u32 cmd_id = 0;
+    u64 ctx = 0;
+    u32 exec = 0;
+    RilAddress addr{};
+};
 
 struct RilState {
     std::mutex mu;
@@ -102,9 +129,29 @@ struct RilState {
     bool has_last_sq[kMaxSims] = {};
     RilRegStatusInfo last_reg[kMaxSims]{};
     RilSignalQuality last_sq[kMaxSims]{};
+    std::map<u32, PendingHost> pending;  // token -> the request the host has not answered yet
+    u32 next_token = 1;
+    u32 call_seq = 0;
+    u32 call_id = 0;
+    bool call_active = false;
+    u32 call_exec = 0;
+    u32 call_status = 0;
+    RilAddress call_addr{};
     u32 last_cellular_seq = 0;
 
 };
+
+// Every open \Device\PntRil handle, so that a line from the host can reach the one Windows reads.
+std::mutex g_states_mu;
+std::vector<std::weak_ptr<RilState>> g_states;
+
+void register_state(const std::shared_ptr<RilState>& st) {
+    std::lock_guard lk(g_states_mu);
+    g_states.erase(std::remove_if(g_states.begin(), g_states.end(),
+                                  [](const std::weak_ptr<RilState>& w) { return w.expired(); }),
+                   g_states.end());
+    g_states.push_back(st);
+}
 
 #pragma pack(push, 1)
 struct RilReqHeader {
@@ -283,6 +330,52 @@ void build_signal_quality(u32 exec, const CellularState& cs, bool radio_on, RilS
     };
 }
 
+void build_call_info(u32 exec, u32 call_id, u32 direction, u32 status, const RilAddress& addr, RilCallInfoV2& out) {
+    std::memset(&out, 0, sizeof(out));
+    out.cbSize = sizeof(out);
+    // RIL_PARAM_CI_EXECUTOR..RIL_PARAM_CI_ADDRESS (bits 0..6 = 0x7F).
+    out.dwParams = 0x7Fu;
+    out.dwExecutor = exec;
+    out.dwID = call_id;
+    out.dwDirection = direction;  // 2 = RIL_CALLDIR_OUTGOING
+    out.dwStatus = status;        // 2 NEW_OUTGOING, 3 INCOMING, 4 CONNECTED, 5 DISCONNECTED
+    out.dwType = 2u;              // 1-based RIL_CALLTYPE_VOICE
+    out.dwMultiparty = 1u;        // 1-based RIL_CALL_SINGLEPARTY
+    out.raAddress = addr;
+    out.raAddress.cbSize = sizeof(out.raAddress);
+    if (!out.raAddress.dwParams) out.raAddress.dwParams = 0x07u;
+}
+
+// Only what a dialler may pass on: digits and the marks a number can carry. Everything else, a space too, is dropped,
+// because the number travels in a line whose fields are separated by spaces.
+std::string dial_digits(const RilAddress& addr) {
+    std::string out;
+    for (size_t i = 0; i < std::size(addr.wszAddress) && addr.wszAddress[i]; ++i) {
+        const char16_t ch = addr.wszAddress[i];
+        if ((ch >= u'0' && ch <= u'9') || ch == u'+' || ch == u'*' || ch == u'#') {
+            if (out.size() < 40) out.push_back(static_cast<char>(ch));
+        }
+    }
+    return out;
+}
+
+const char* pending_kind_name(PendingHost::Kind kind) {
+    switch (kind) {
+        case PendingHost::kDial: return "dial";
+        case PendingHost::kAnswer: return "answer";
+        case PendingHost::kHangup: return "hangup";
+    }
+    return "?";
+}
+
+std::vector<std::shared_ptr<RilState>> open_states() {
+    std::vector<std::shared_ptr<RilState>> out;
+    std::lock_guard lk(g_states_mu);
+    for (auto& w : g_states)
+        if (auto st = w.lock()) out.push_back(st);
+    return out;
+}
+
 void push_reply(RilState& st, u32 result_code, u32 cmd_id, u64 ctx, const void* payload = nullptr, size_t plen = 0) {
     std::vector<u8> msg(sizeof(RilRespHeader) + plen);
     RilRespHeader hdr{4, result_code, cmd_id, ctx};
@@ -371,6 +464,7 @@ std::shared_ptr<File> ril_open(const std::u16string& device) {
     auto f = std::make_shared<File>();
     f->dev = Device::Ril;
     f->state = std::make_shared<RilState>();
+    register_state(std::static_pointer_cast<RilState>(f->state));
     PN_INFO("[ril] opened virtual RIL device");
     return f;
 }
@@ -614,11 +708,66 @@ NTSTATUS ril_write(Call& c, const std::shared_ptr<File>& f, u64 buf, u32 len) {
             }
             break;
         }
-        // Calls and SMS have no Android host transport yet. Do not report success or
-        // manufacture call/message identifiers: Windows must see these operations fail
-        // until the real Android Telecom/SmsManager bridge is connected.
-        case 49:  // RIL_Dial
-        case 50:  // RIL_ManageCalls
+        case 49: {  // RIL_Dial(dwExecutor = p0, RILADDRESS at +4): Android Telecom places the call
+            const u32 exec = p0 < kMaxSims ? p0 : 0u;
+            if (plen < 4 + sizeof(RilAddress)) {
+                u32 err[4] = {16, 0, 0x81000001u, 0};
+                PN_REFUSED("[ril] cmd=49: request too short (plen=%u)", plen);
+                push_reply(st, 2, req.cmd_id, req.context, err, sizeof(err));
+                break;
+            }
+            RilAddress addr{};
+            std::memcpy(&addr, gp<u8>(buf) + sizeof(RilReqHeader) + 4, sizeof(addr));
+            addr.cbSize = sizeof(addr);
+            addr.wszAddress[std::size(addr.wszAddress) - 1] = 0;
+            const std::string number = dial_digits(addr);
+            if (number.empty()) {
+                u32 err[4] = {16, 0, 0x81000001u, 0};
+                PN_REFUSED("[ril] cmd=49 slot=%u: no number to dial", exec);
+                push_reply(st, 2, req.cmd_id, req.context, err, sizeof(err));
+                break;
+            }
+            u32 token = 0;
+            {
+                std::lock_guard lk(st.mu);
+                token = ++st.next_token;
+                if (token == 0) token = ++st.next_token;
+                st.pending[token] = PendingHost{PendingHost::kDial, req.cmd_id, req.context, exec, addr};
+            }
+            PN_INFO("[ril] cmd=49 slot=%u token=%u digits=%u -> Android Telecom", exec, token,
+                    static_cast<u32>(number.size()));
+            // The reply waits for Android: the call exists only once Telecom took it.
+            win32k::tell_display("s C dial " + std::to_string(exec) + " " + std::to_string(token) + " " + number);
+            break;
+        }
+        case 50: {  // RIL_ManageCalls(dwExecutor = p0, dwCommand = p1, dwID = p2)
+            // Live on a phone, End call arrives as dwCommand 3 and Hold as 4 (the branch's note).
+            const u32 exec = p0 < kMaxSims ? p0 : 0u;
+            PendingHost::Kind kind;
+            if (p1 == 2u || p1 == 3u || p1 == 8u || p1 == 9u) {
+                kind = PendingHost::kHangup;
+            } else if (p1 == 10u || p1 == 11u) {
+                kind = PendingHost::kAnswer;
+            } else {
+                // Hold and the rest have no counterpart Android lets an app call: refuse rather than pretend.
+                u32 err[4] = {16, 0, 0x81000001u, 0};
+                PN_REFUSED("[ril] cmd=50: command %u has no Android counterpart", p1);
+                push_reply(st, 2, req.cmd_id, req.context, err, sizeof(err));
+                break;
+            }
+            u32 token = 0;
+            {
+                std::lock_guard lk(st.mu);
+                token = ++st.next_token;
+                if (token == 0) token = ++st.next_token;
+                st.pending[token] = PendingHost{kind, req.cmd_id, req.context, exec, {}};
+            }
+            PN_INFO("[ril] cmd=50 slot=%u command=%u token=%u -> Android Telecom", exec, p1, token);
+            win32k::tell_display("s C " + std::string(kind == PendingHost::kAnswer ? "answer" : "hangup") + " " +
+                                 std::to_string(exec) + " " + std::to_string(token));
+            break;
+        }
+        // SMS has no Android host transport yet: no message is sent, no inbox is invented.
         case 67:  // RIL_SendDTMF
         case 68:  // RIL_StartDTMF
         case 69:  // RIL_StopDTMF
@@ -627,7 +776,7 @@ NTSTATUS ril_write(Call& c, const std::shared_ptr<File>& f, u64 buf, u32 len) {
         case 78:  // RIL_SetMsgMemoryStatus
         case 79:  // RIL_SendMsg
         case 81:  // RIL_SetSMSC
-        case 82: { // RIL_GetIMSStatus (SMS transport is not implemented)
+        case 82: { // RIL_GetIMSStatus
             u32 err[4] = {16, 0, 0x81000001u, 0};
             PN_REFUSED("[ril] unsupported call/SMS command cmd=%u", req.cmd_id);
             push_reply(st, 2, req.cmd_id, req.context, err, sizeof(err));
@@ -690,6 +839,86 @@ NTSTATUS ril_write(Call& c, const std::shared_ptr<File>& f, u64 buf, u32 len) {
     retry_io();
     complete_io(c, c.arg(1), c.arg(4), st::SUCCESS, len);
     return st::SUCCESS;
+}
+
+// Android's answer to a dial, an answer or a hang-up: the request that was waiting for it is answered now.
+void ril_host_call_result(size_t slot, u32 token, bool ok) {
+    for (auto& st : open_states()) {
+        PendingHost ph{};
+        u32 id = 0;
+        {
+            std::lock_guard lk(st->mu);
+            auto it = st->pending.find(token);
+            if (it == st->pending.end()) continue;
+            ph = it->second;
+            st->pending.erase(it);
+            if (ok && ph.kind == PendingHost::kDial) {
+                id = ++st->call_seq;
+                if (id == 0 || id == 0xFFFFFFFFu) id = ++st->call_seq;
+                st->call_id = id;
+                st->call_active = true;
+                st->call_exec = ph.exec;
+                st->call_status = 2u;  // RIL_CPISTAT_NEW_OUTGOING
+                st->call_addr = ph.addr;
+            }
+        }
+        if (!ok) {
+            u32 err[4] = {16, 0, 0x81000001u, 0};
+            PN_REFUSED("[ril] Android refused to %s on slot %u", pending_kind_name(ph.kind), ph.exec);
+            push_reply(*st, 2, ph.cmd_id, ph.ctx, err, sizeof(err));
+        } else if (ph.kind == PendingHost::kDial) {
+            push_reply(*st, 1, ph.cmd_id, ph.ctx, &id, sizeof(id));
+            RilCallInfoV2 ci{};
+            build_call_info(ph.exec, id, 2u, 2u, ph.addr, ci);
+            {
+                std::lock_guard lk(st->mu);
+                push_notify_locked(*st, kNotifyCallProgressInfo, &ci, sizeof(ci));
+            }
+            PN_INFO("[ril] Android took the call: slot=%u call=%u", ph.exec, id);
+        } else {
+            push_reply(*st, 1, ph.cmd_id, ph.ctx);
+            PN_INFO("[ril] Android did %s on slot=%u", pending_kind_name(ph.kind), ph.exec);
+        }
+    }
+    (void)slot;
+    retry_io();
+}
+
+// What Android's Telecom says a call is doing: 3 ringing, 4 off the hook, 5 no call any more.
+void ril_host_call_state(size_t slot, u32 status) {
+    if (status < 3u || status > 5u) return;
+    for (auto& st : open_states()) {
+        u32 id = 0, exec = 0;
+        RilAddress addr{};
+        {
+            std::lock_guard lk(st->mu);
+            if (status == 3u && !st->call_active) {
+                id = ++st->call_seq;
+                if (id == 0 || id == 0xFFFFFFFFu) id = ++st->call_seq;
+                st->call_id = id;
+                st->call_active = true;
+                st->call_exec = slot < kMaxSims ? static_cast<u32>(slot) : 0u;
+                st->call_status = 3u;
+                st->call_addr = {};
+                st->call_addr.cbSize = sizeof(st->call_addr);
+                st->call_addr.dwParams = 0x07u;
+            }
+            if (!st->call_active) continue;
+            st->call_status = status;
+            if (status == 5u) st->call_active = false;
+            id = st->call_id;
+            exec = st->call_exec;
+            addr = st->call_addr;
+        }
+        RilCallInfoV2 ci{};
+        build_call_info(exec, id, 2u, status, addr, ci);
+        {
+            std::lock_guard lk(st->mu);
+            push_notify_locked(*st, kNotifyCallProgressInfo, &ci, sizeof(ci));
+        }
+        PN_INFO("[ril] Android call state: slot=%u call=%u status=%u", exec, id, status);
+    }
+    retry_io();
 }
 
 }  // namespace pn

@@ -1420,8 +1420,10 @@ Android 的 AAudio 输入 → 共享内存 → audiodg 里我们的端点插件 
 实验分支 `work/pixel8-cellular-review-fixes` 增加了 Android 宿主侧蜂窝状态桥接，以及供 Windows 使用的虚拟 RIL/WWAN 设备。它与 Android 默认网络路径分开：`N` 仍表示 Windows 套接字实际使用的默认路由，`C` 则表示 SIM/无线电状态。
 
 - **Android 数据来源**：`Cellular.kt` 通过 `SubscriptionManager` 和 `TelephonyManager` 观察最多两个 SIM 槽位。获得运行时 `READ_PHONE_STATE` 权限后，报告 SIM 就绪状态、网络注册/漫游、运营商、无线电制式、信号指标及可读取的射频信息。没有权限时，只报告连接 API 能确认的信息；不得虚构 LTE 或满格信号。
-- **宿主协议**：App 发送 `C <slot> ...` 状态行，以及用于 Windows 侧网络门控的 `C toggle <0|1>`。内核把两个槽位的快照保存在会话共享的 `Phone` 状态中，状态变化时唤醒 RIL/WWAN 读取者。名称以十六进制编码；普通 Android 应用无法读取 IMSI、ICCID、IMEI，因此不提供这些标识符。
+- **宿主协议**：App 发送 `C <slot> ...` 状态行，以及用于 Windows 侧网络门控的 `C toggle <0|1>`。内核把两个槽位的快照保存在会话共享的 `Phone` 状态中，状态变化时唤醒 RIL/WWAN 读取者。名称以十六进制编码。
+- **用户标识**：槽位行末的四个字段分别是 IMSI、ICCID、本机号码和 SMSC，Android 未提供时写 `-`。普通应用凭 `READ_PHONE_STATE` 可以读取 IMSI 和本机号码，并通过 `SmsManager.getSmscAddress()`（API 33 及以后）询问 SMSC。自 Android 10 起 `getSimSerialNumber` 只对特权应用开放，因此 ICCID 通常为空。IMEI 不作尝试：Android 禁止读取。不伪造任何值；Android 未回答的标识符在 `WWAN_READY_INFO` 中保持为空，`RIL_GetSMSC` 宁可拒绝也不编造。
 - **Windows 设备**：`\\Device\\PntRil` 提供 RIL 接口，`\\Device\\WwanProt` 提供虚拟移动宽带协议。NDIS/NSI 暴露蜂窝适配器，Windows 现有服务可以读取 SIM、注册、无线电和信号状态。这是由 Android 状态驱动的软件设备，并非直接控制调制解调器的驱动。
 - **网络隔离**：Windows 内的 Wi-Fi/蜂窝开关只限制 Guest 发出的流量，不会切换 Android 的物理无线电或 Android 移动数据开关。默认网络类型以原子变量缓存，避免每个 Guest 套接字操作都获取用户锁。
-- **尚未实现**：尚无连接 Android Telecom 的真实来电/去电传输，也没有 Android SMS 发送/接收传输。因此 RIL 通话/SMS 请求和 WWAN SMS 发送会被拒绝，绝不能伪报成功。不宣告 SMS 能力，也不提供虚构的 SMSC、IMEI、IMSI 或 ICCID。
-- **仍需验证**：引入该桥接的上游贡献通过了 CI 构建，但这不代表本后续分支已通过构建，也不能证明它能在 Pixel 8 上工作。必须运行仓库构建和内核测试，并在真实 Pixel 8 上验证 SIM 状态、运营商、注册、信号、双 SIM 选择及 Windows 网络门控。真实通话和 SMS 仍未完成，必须先实现 Android 宿主传输并进行端到端测试。
+- **通话**：`RIL_Dial`（`cmd=49`）和 `RIL_ManageCalls`（`cmd=50`）把请求交给 App（`s C dial|answer|hangup <slot> <token> [number]`），只有 Android 以 `C callres <slot> <token> ok|fail` 回答后才回复：告诉 Windows 的通话必须是 Telecom 真正接下的通话，被拒绝的就是错误，绝不报成功。Telecom 自身的状态（`TelephonyCallback.CallStateListener`）以 `C call <slot> <3 响铃|4 接通|5 无通话>` 返回，并转为 `RIL_NOTIFY_CALLPROGRESSINFO`。拨号需要 `CALL_PHONE`，接听与挂断需要 `ANSWER_PHONE_CALLS`。保持通话在 Android 上没有对应接口，`cmd=50` 会拒绝。
+- **尚未实现**：没有 Android SMS 发送/接收传输。RIL SMS 请求和 WWAN SMS 发送会被拒绝，绝不能伪报成功。不宣告 SMS 能力，也不提供虚构的 SMSC、IMEI、IMSI 或 ICCID。来电只能按 Telecom 报告的响铃状态告知 Windows，主叫号码不会传入。
+- **仍需验证**：引入该桥接的上游贡献通过了 CI 构建，但这不代表本后续分支已通过构建，也不能证明它能在 Pixel 8 上工作。必须运行仓库构建和内核测试，并在真实 Pixel 8 上验证 SIM 状态、运营商、注册、信号、双 SIM 选择、Windows 网络门控、Windows 显示 IMSI 与 SMSC，以及拨出通话及其在 Windows 中的进度。SMS 仍未完成，必须先实现 Android 宿主传输并进行端到端测试。

@@ -14,6 +14,9 @@
 //                                               The subscriber identifiers are the last four and optional: `-` means
 //                                               Android did not give that one to the app. They are never logged.
 //   C toggle <0|1>                              OS/UI cellular data switch
+//   C callres <slot> <token> ok|fail            Android took, or refused, the dial/answer/hang-up sent as
+//                                               `s C dial|answer|hangup <slot> <token> [number]` (nt/ril.cpp)
+//   C call <slot> <3|4|5>                       Android's Telecom: ringing, off the hook, no call any more
 //   Z <place>                                   the time zone, as Europe/Berlin; again when the clock was set
 #pragma once
 #include <string>
