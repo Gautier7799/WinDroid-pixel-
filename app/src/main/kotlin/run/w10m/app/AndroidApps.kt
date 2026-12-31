@@ -5,8 +5,10 @@ import android.app.ActivityOptions
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.content.pm.ActivityInfo
 import android.content.pm.LauncherActivityInfo
 import android.content.pm.LauncherApps
+import android.content.pm.PackageManager
 import android.os.Build
 import android.os.FileObserver
 import android.os.Handler
@@ -58,9 +60,9 @@ class AndroidApps(private val context: Context, private val session: Session) {
         get() = choices.getBoolean("add_new", true)
         set(yes) = choices.edit().putBoolean("add_new", yes).apply()
 
-    /** Each app on the colour of its own icon, and not on Windows' accent as Windows' own are. */
+    /** Each app on the colour of its own icon, or on Windows' accent as Windows' own are. */
     var ownColours: Boolean
-        get() = choices.getBoolean("own_colours", false)
+        get() = choices.getBoolean("own_colours", true)
         set(yes) = change { putBoolean("own_colours", yes) }
 
     /** The keys of the chosen ones, and of all that there have been so far: who is not among those is new. */
@@ -109,17 +111,30 @@ class AndroidApps(private val context: Context, private val session: Session) {
 
     // ── An app is tapped in Windows ─────────────────────────────────────────
 
-    /** Opens it over Windows. [id]: of its entry in Windows' list. */
-    fun open(page: Activity, id: String) {
+    /** Opens it over Windows. [id]: of its entry in Windows' list. [inside]: as a part of WinDroid's own task. Whether Android did. */
+    fun open(page: Activity, id: String, inside: Boolean = false): Boolean {
         val what = chosen().find { Listed.id(it) == id }?.let(::component)
-        if (what != null) return open(page, what)
+        if (what != null) return open(page, what, inside)
         Toast.makeText(context, R.string.android_app_gone, Toast.LENGTH_LONG).show()
         sync()
+        return false
     }
 
-    fun open(page: Activity, what: ComponentName) {
+    /** Whether the app can be a part of another one's task. The others insist on a task of their own, and Android opens none while one is pinned. */
+    fun fitsInside(id: String): Boolean {
+        val what = chosen().find { Listed.id(it) == id }?.let(::component) ?: return false
+        val info = try {
+            context.packageManager.getActivityInfo(what, 0)
+        } catch (_: PackageManager.NameNotFoundException) {
+            return false
+        }
+        return (info.launchMode == ActivityInfo.LAUNCH_MULTIPLE || info.launchMode == ActivityInfo.LAUNCH_SINGLE_TOP) &&
+            (info.documentLaunchMode == ActivityInfo.DOCUMENT_LAUNCH_NONE || info.documentLaunchMode == ActivityInfo.DOCUMENT_LAUNCH_NEVER)
+    }
+
+    fun open(page: Activity, what: ComponentName, inside: Boolean = false): Boolean {
         val intent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER).setComponent(what)
-            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED)
+            .addFlags(if (inside) 0 else Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED)
             // Android would push it in from the side while Windows' list goes and comes back behind it. Without that the app's page is there
             // about 0.1 s after the tap.
             .addFlags(Intent.FLAG_ACTIVITY_NO_ANIMATION)
@@ -128,9 +143,11 @@ class AndroidApps(private val context: Context, private val session: Session) {
         if (Build.VERSION.SDK_INT >= 33) options.setSplashScreenStyle(SplashScreen.SPLASH_SCREEN_STYLE_SOLID_COLOR)
         try {
             page.startActivity(intent, options.toBundle())
+            return true
         } catch (e: RuntimeException) { // it was just taken away, or the phone's owner has locked it
             Log.i(Session.TAG, "android app $what", e)
             Toast.makeText(context, R.string.android_app_gone, Toast.LENGTH_LONG).show()
+            return false
         }
     }
 
@@ -212,6 +229,8 @@ class AndroidApps(private val context: Context, private val session: Session) {
         val lost = packages.versions().let { v -> state.any { it.there && it.version !in v[it.number].orEmpty() } }
         var most = AppPackages.MOST
         var swap = false
+        // Up to 0.8.1-beta3 there were ten, which left no place for a newer version of anything. The smallest go, and the others take their apps.
+        if (state.size > most) state = state.sortedByDescending { it.apps.size }.take(most)
         while (true) {
             val has = packages.versions()
             val changed = ArrayList<Group>()
@@ -226,7 +245,9 @@ class AndroidApps(private val context: Context, private val session: Session) {
                 // A version that Windows has, or has had, it takes only after the package was removed, and pinned tiles with it.
                 g.copy(version = maxOf(was?.version ?: 0, all.maxOrNull() ?: 0) + 1, there = false).also { changed += it }
             }
-            val gone = has.keys.filter { n -> next.none { it.number == n } || swap && changed.any { it.number == n } }.map { Group.NAME + it }
+            // What Windows would not take in the place of what it has goes first.
+            val swapped = changed.filter { g -> g.number in has && (swap || state.find { it.number == g.number }?.let { AppPackages.tooMuch(it, g) } == true) }
+            val gone = (has.keys.filter { n -> next.none { it.number == n } } + swapped.map { it.number }).map { Group.NAME + it }
             if (changed.isNotEmpty() || gone.isNotEmpty()) {
                 changed.forEach { packages.write(it, made) }
                 packages.write(next)
@@ -281,7 +302,7 @@ class AndroidApps(private val context: Context, private val session: Session) {
                         AppIcon.of(context.packageManager.defaultActivityIcon)
                     }
                     fun keep(p: AppIcon.Picture) = AppPackages.pictureName(p.bytes, p.ends).also { made[it] = p.bytes }
-                    Listed(app.key, app.name, keep(icon.small), keep(icon.tile), if (own && icon.plate != null) "#%06X".format(icon.plate) else "transparent", stamp)
+                    Listed(app.key, app.name, keep(icon.small), keep(icon.tile), keep(icon.wide), if (own && icon.plate != null) "#%06X".format(icon.plate) else "transparent", stamp)
                 }
             }.mapNotNull { f: Future<Listed?> -> f.get().also { if (made.isNotEmpty()) working(DRAWN * ++done / apps.size) } }
         } finally {
@@ -298,7 +319,8 @@ class AndroidApps(private val context: Context, private val session: Session) {
         status.listFiles().orEmpty().forEach { if (it.name.startsWith(JOB)) it.delete() }
         val id = JOB + System.currentTimeMillis().toString(36)
         val job = File(AppInstaller.queueDir(context), "$id.job")
-        val text = "id=$id\nmode=android\nloose=${folders.keys.joinToString("|")}\npkg_name=${gone.joinToString("|")}\n${if (anew) "anew=1\n" else ""}"
+        val text = "id=$id\nmode=android\nloose=${folders.keys.joinToString("|")}\npkg_name=${gone.joinToString("|")}\n" +
+            "product_id=${gone.joinToString("|") { Group.product(it) }}\n${if (anew) "anew=1\n" else ""}"
         File(job.path + ".new").run {
             writeText(text)
             if (!renameTo(job)) throw IOException("$job")
@@ -320,6 +342,7 @@ class AndroidApps(private val context: Context, private val session: Session) {
             working(DRAWN + (1 - DRAWN) * results.keys.sumOf { folders[it] ?: 1 } / maxOf(1, all))
             if (lines["state"] == "done" || lines["state"] == "error") {
                 answer.delete()
+                if (ENDING in results.values) throw Off()
                 return results
             }
             if (!alive()) {
@@ -384,6 +407,9 @@ class AndroidApps(private val context: Context, private val session: Session) {
         /** The user has turned off developer mode in Windows' settings. */
         private const val NOT_ALLOWED = 0x80073CFF.toInt()
         const val GAVE_UP = 0x800705B4.toInt()
+
+        /** ERROR_SHUTDOWN_IN_PROGRESS: Windows is being turned off. */
+        const val ENDING = 0x8007045B.toInt()
 
         /** setup.exe waits for Windows for two minutes itself. */
         const val PATIENCE = 200_000_000_000L

@@ -17,6 +17,10 @@ namespace {
 // Where our app puts the packages (AndroidApps.kt), one folder each, and the name that the placeholder has in all of them.
 constexpr std::u16string_view kFolder = u"\\??\\C:\\Data\\Programs\\W10MAndroid\\", kPlaceholder = u"\\android.exe";
 
+// App Settings, which is one of our own apps (apps/settings): our app opens its settings. An app's Id is never this word (AppPackages.kt).
+constexpr std::u16string_view kSettings = u"\\??\\C:\\Programs\\W10M\\W10M.Settings\\settings.exe";
+constexpr const char* kSettingsId = "settings";
+
 char16_t lower(char16_t c) { return c >= u'A' && c <= u'Z' ? c + 32 : c; }
 bool same(std::u16string_view a, std::u16string_view b) {
     return a.size() == b.size() && std::equal(a.begin(), a.end(), b.begin(), [](char16_t x, char16_t y) { return lower(x) == lower(y); });
@@ -43,9 +47,10 @@ std::string application_id(const std::u16string& cmdline) {
 
 bool start_android_app(const std::u16string& image_nt, const std::u16string& cmdline, NTSTATUS& answer) {
     const std::u16string_view image(image_nt);
-    if (image.size() <= kFolder.size() + kPlaceholder.size() || !same(image.substr(0, kFolder.size()), kFolder) ||
-        !same(image.substr(image.size() - kPlaceholder.size()), kPlaceholder)) return false;
-    const std::string id = application_id(cmdline);
+    const bool settings = same(image, kSettings);
+    if (!settings && (image.size() <= kFolder.size() + kPlaceholder.size() || !same(image.substr(0, kFolder.size()), kFolder) ||
+                      !same(image.substr(image.size() - kPlaceholder.size()), kPlaceholder))) return false;
+    const std::string id = settings ? kSettingsId : application_id(cmdline);
     const bool told = !id.empty() && win32k::tell_display("A " + id);
     PN_INFO("[android] %s %s", id.empty() ? "a placeholder without an app:" : told ? "opens" : "nobody opens", id.empty() ? narrow(cmdline).c_str() : id.c_str());
     // An error for whoever starts it, whether Android opens the app or not: there is no process that could be waited for. The shell shows

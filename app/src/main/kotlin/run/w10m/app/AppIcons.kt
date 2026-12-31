@@ -8,8 +8,8 @@ import android.graphics.drawable.Drawable
 import android.os.Build
 import java.io.ByteArrayOutputStream
 
-/** The pictures of an app for Windows: [small] for its list and small tiles, [tile] for the others; and what is behind them. */
-class AppIcon(val small: Picture, val tile: Picture, val plate: Int?) {
+/** The pictures of an app for Windows: [small] for its list and small tiles, [tile] for square ones, [wide] for wide ones; and what is behind them. */
+class AppIcon(val small: Picture, val tile: Picture, val wide: Picture, val plate: Int?) {
     class Picture(val bytes: ByteArray, val ends: String)
 
     companion object {
@@ -19,6 +19,9 @@ class AppIcon(val small: Picture, val tile: Picture, val plate: Int?) {
         /** The small one is shown with 32 to 71 of Windows' units, the other with 150: so large that a phone's screen has enough of them. */
         private const val SMALL = 176
         private const val TILE = 300
+
+        /** A wide tile is as high as a square one, and 310 to 150 of Windows' units. Its sign is as large as in that. */
+        private const val WIDE = 620
 
         /** So much of the plate Windows' own apps fill with their signs. */
         private const val IN_SMALL = 0.66f
@@ -37,9 +40,10 @@ class AppIcon(val small: Picture, val tile: Picture, val plate: Int?) {
             val ground = layers?.background?.let(::layer) ?: IntArray(Sign.EDGE * Sign.EDGE) { -1 }
             val sign = if (fore == null) Sign.whole(draw(icon, 0, Sign.EDGE)) else Sign.layered(fore, ground)
             val best = single?.let { Sign.single(layer(it)) } ?: sign
-            if (best != null) return AppIcon(Picture(best.png(SMALL, IN_SMALL), ".png"), Picture(best.png(TILE, IN_TILE), ".png"), sign?.plate ?: best.plate)
+            if (best != null) return AppIcon(Picture(best.png(SMALL, IN_SMALL), ".png"), Picture(best.png(TILE, IN_TILE), ".png"),
+                Picture(best.png(TILE, IN_TILE, WIDE), ".png"), sign?.plate ?: best.plate)
             // A photograph, or a drawing without a sign in it: the picture itself, to the edges of the plate, as games have it in Windows.
-            return Picture(photo(icon, layers != null), ".jpg").let { AppIcon(it, it, null) }
+            return Picture(photo(icon, layers != null, TILE), ".jpg").let { AppIcon(it, it, Picture(photo(icon, layers != null, WIDE), ".jpg"), null) }
         }
 
         /** As Android's launcher shows it. */
@@ -62,17 +66,22 @@ class AppIcon(val small: Picture, val tile: Picture, val plate: Int?) {
             return IntArray(size * size).also { b.getPixels(it, 0, size, 0, 0, size, size) }.also { b.recycle() }
         }
 
-        private fun photo(icon: Drawable, layered: Boolean): ByteArray {
-            val all = Bitmap.createBitmap(TILE, TILE, Bitmap.Config.ARGB_8888)
+        /** [wide]: the picture is in the middle, and at its sides is what is behind it. */
+        private fun photo(icon: Drawable, layered: Boolean, wide: Int): ByteArray {
+            val all = Bitmap.createBitmap(wide, TILE, Bitmap.Config.ARGB_8888)
             val canvas = Canvas(all)
+            val left = (wide - TILE) / 2f
             if (layered) {
                 icon as AdaptiveIconDrawable
-                for (l in listOf(icon.background, icon.foreground)) l?.let { canvas.drawBitmap(bitmap(it, TILE * (LAYER - SEEN) / SEEN / 2, TILE), 0f, 0f, null) }
+                val around = TILE * (LAYER - SEEN) / SEEN / 2
+                // The ground reaches as far as the tile does: it is a colour, or something without a middle.
+                icon.background?.let { canvas.drawBitmap(bitmap(it, around * wide / TILE, wide), 0f, (TILE - wide) / 2f, null) }
+                icon.foreground?.let { canvas.drawBitmap(bitmap(it, around, TILE), left, 0f, null) }
             } else {
                 // Round corners are cut off; what else it leaves free gets the colour that it has at its rim.
                 val (colour, full) = Sign.rim(draw(icon, 0, Sign.EDGE))
                 canvas.drawColor(colour)
-                canvas.drawBitmap(bitmap(icon, if (full > 0.85f) TILE / 12 else 0, TILE), 0f, 0f, null)
+                canvas.drawBitmap(bitmap(icon, if (full > 0.85f) TILE / 12 else 0, TILE), left, 0f, null)
             }
             return ByteArrayOutputStream().also { all.compress(Bitmap.CompressFormat.JPEG, 85, it) }.toByteArray()
         }

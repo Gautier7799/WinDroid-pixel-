@@ -1,6 +1,6 @@
 // The start of an Android app from Windows (nt/android.cpp): a program android.exe below the folder of those packages is never run, whatever
 // is in the file, and even if there is none. Whoever starts it gets an error, and the app's Id goes to the log and to the screen's owner.
-// Any other program there, and one of that name elsewhere, runs as always.
+// Any other program there, and one of that name elsewhere, runs as always. App Settings has a place of its own.
 // link: kernelbase.dll ntdll.dll
 #include "test.h"
 
@@ -60,6 +60,8 @@ void start(void) {
     starts("another program beside it", other, L"-ServerName:A3.AppXcd.mca");
     starts("one of its name in no package", above, L"-ServerName:A4.AppXcd.mca");
     starts("one of its name elsewhere", self, L"-ServerName:A5.AppXcd.mca");
+    starts("App Settings", L"C:\\Programs\\W10M\\W10M.Settings\\settings.exe", L"-ServerName:App.AppXcd.mca");
+    starts("another case of it", L"c:\\programs\\w10m\\w10m.settings\\SETTINGS.EXE", L"");
     DeleteFileW(place), DeleteFileW(other), DeleteFileW(above);
     RemoveDirectoryW(dir), RemoveDirectoryW(root);
     ExitProcess(0);

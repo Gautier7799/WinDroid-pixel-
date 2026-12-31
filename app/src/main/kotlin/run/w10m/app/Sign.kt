@@ -15,26 +15,27 @@ import kotlin.math.sqrt
  * [ink]: how opaque the white is at each place, 0 to 1. [plate]: the colour that the icon itself has behind its sign, or in it.
  */
 class Sign(val ink: FloatArray, val plate: Int?) {
-    /** The sign, in the middle of a picture of [size] x [size], and [share] of it large; the rest is to be seen through. */
-    fun png(size: Int, share: Float): ByteArray {
+    /** The sign, in the middle of a picture that is [size] high, and [share] of that large; the rest is to be seen through. */
+    fun png(size: Int, share: Float, wide: Int = size): ByteArray {
         val (left, top, right, bottom) = box()
         val (w, h) = right - left to bottom - top
         // What fills its box, such as a disc, looks larger than strokes that reach as far.
         val full = ink.sum() / (w * h)
         val scale = max(w, h) / (size * share * (1.1f - 0.2f * full))
-        val (x0, y0) = (left + right) / 2f - size / 2f * scale to (top + bottom) / 2f - size / 2f * scale
-        val rows = ByteArray(size * (1 + 2 * size))
+        val (x0, y0) = (left + right) / 2f - wide / 2f * scale to (top + bottom) / 2f - size / 2f * scale
+        val line = 1 + 2 * wide
+        val rows = ByteArray(size * line)
         val fine = max(1, Math.round(scale * 1.5f)) // so many samples each way for one pixel
         for (y in 0 until size) {
-            val row = y * (1 + 2 * size)
-            for (x in 0 until size) {
+            val row = y * line
+            for (x in 0 until wide) {
                 var sum = 0f
                 for (j in 0 until fine) for (i in 0 until fine) sum += at(x0 + (x + (i + 0.5f) / fine) * scale, y0 + (y + (j + 0.5f) / fine) * scale)
                 rows[row + 1 + 2 * x] = -1
                 rows[row + 2 + 2 * x] = Math.round(sum / (fine * fine) * 255).toByte()
             }
         }
-        return png(size, rows)
+        return png(wide, size, rows)
     }
 
     /** Between the four numbers around that place. */
@@ -180,7 +181,7 @@ class Sign(val ink: FloatArray, val plate: Int?) {
         }
 
         /** Grey and opacity, a byte each: Windows takes it, and it is the smallest that it takes for this. */
-        private fun png(size: Int, rows: ByteArray): ByteArray {
+        private fun png(wide: Int, high: Int, rows: ByteArray): ByteArray {
             val out = ByteArrayOutputStream()
             fun int(v: Int) = byteArrayOf((v ushr 24).toByte(), (v ushr 16).toByte(), (v ushr 8).toByte(), v.toByte())
             fun part(name: String, data: ByteArray) {
@@ -200,10 +201,10 @@ class Sign(val ink: FloatArray, val plate: Int?) {
                 return to.toByteArray()
             }
             // Each line as it is, or as what differs from the one above.
-            val line = 1 + 2 * size
+            val line = 1 + 2 * wide
             val up = ByteArray(rows.size) { if (it % line == 0) 2 else if (it < line) rows[it] else (rows[it] - rows[it - line]).toByte() }
             out.write(byteArrayOf(0x89.toByte(), 'P'.code.toByte(), 'N'.code.toByte(), 'G'.code.toByte(), 13, 10, 26, 10))
-            part("IHDR", int(size) + int(size) + byteArrayOf(8, 4, 0, 0, 0))
+            part("IHDR", int(wide) + int(high) + byteArrayOf(8, 4, 0, 0, 0))
             part("IDAT", listOf(packed(rows), packed(up)).minBy { it.size })
             part("IEND", ByteArray(0))
             return out.toByteArray()

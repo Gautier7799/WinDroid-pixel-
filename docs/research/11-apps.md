@@ -18,12 +18,13 @@ Chinese, icons of their own.
 
 | App | Version | What it does | What it does not do |
 |---|---|---|---|
-| Calculator+ | 1.0.12 | Standard calculation, memory, history | |
-| Photos+ | 1.0.14 | The pictures in Pictures, Camera Roll and Saved Pictures; zoom, delete, information; opens .jpg .jpeg .png .bmp .gif | |
-| Notes+ | 1.0.20 | Text files, recognises the encoding, search; opens .txt .csv | |
-| Clock+ | 1.0.6 | World clock (106 cities), timer, stopwatch | No sound (section 5) |
-| Camera+ | 1.0.4 | Preview, taking photos, switching cameras (09-camera.md) | |
-| Browser+ | 1.0.9 | One web page at a time, favourites, history | No downloads, does not save passwords, no tabs |
+| Calculator+ | 1.0.13 | Standard calculation, memory, history | |
+| Photos+ | 1.0.15 | The pictures in Pictures, Camera Roll and Saved Pictures; zoom, delete, information; opens .jpg .jpeg .png .bmp .gif | |
+| Notes+ | 1.0.21 | Text files, recognises the encoding, search; opens .txt .csv | |
+| Clock+ | 1.0.7 | World clock (106 cities), timer, stopwatch | No sound (section 5) |
+| Camera+ | 1.0.6 | Preview, taking photos, switching cameras (09-camera.md) | |
+| Browser+ | 1.0.10 | One web page at a time, favourites, history | No downloads, does not save passwords, no tabs |
+| App Settings | 1.0.0 | Opens WinDroid's settings, in Android (12, section 8) | No program, no process; cannot be uninstalled |
 
 Toolkit and how to write them: `apps/common/README.md`. Package name `W10M.X`, publisher `CN=W10M`, family name
 `W10M.X_rsp95p9r8zdam`. The test program `W10M.Probe` does not go into the image.

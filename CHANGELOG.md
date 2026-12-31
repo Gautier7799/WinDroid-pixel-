@@ -5,10 +5,20 @@ Versions before 0.7.3 were never published; they are listed so that the numbers 
 ## Next
 
 - **Android's apps in Windows** (Settings > Android apps; off at first): the phone's apps are in Windows' list of apps and can be pinned to Start, with
-  icons in Windows' style, or in the colour of their own. You choose which ones. A tap opens the app itself, in Android. New ones are added by
+  icons in Windows' style, each in its own colour or all in Windows'. You choose which ones. A tap opens the app itself, in Android. New ones are added by
   themselves, and what is uninstalled disappears.
 - **Windows as the phone's home screen** (same page; off at first): Android's Home button leads to Start. While Windows is off, a plain list opens
   the Android apps.
+- **Pin WinDroid** is in Settings > Android apps now. Android apps open while it is pinned, too. A few need it to be
+  unpinned for that; Android asks again when you come back.
+- **App Settings**, a new app in Windows: it opens WinDroid's settings. It is on Start from the beginning, in a free place, so your tiles stay where they
+  are. You can unpin it, but not uninstall it.
+- **Wide tiles** for Android's apps and for our own: the arrow on a tile now also makes it a rectangle.
+- **Windows fills the screen by default**, in the phone's own resolution (*Use native device resolution* in Settings > System). It stays below the status bar.
+- **Turned off is off**: coming back from the settings or from the list of Android's apps, or pressing Home, does not start Windows any more. The button
+  on its page does, and WinDroid's icon.
+- Tiles of Android's apps are no longer lost if Windows is turned off while it is taking in changes.
+- *Restart* and *Turn off* are side by side in Settings > System.
 
 ## 0.8.0
 

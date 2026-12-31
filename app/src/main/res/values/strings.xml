@@ -153,7 +153,7 @@
     <string name="settings_system">System</string>
     <string name="pin_screen">Pin WinDroid</string>
     <string name="unpin_screen">Unpin WinDroid</string>
-    <string name="pin_hint">Keep WinDroid on screen to avoid leaving it by accident. Confirm in Android. To unpin, come back to Settings → System.</string>
+    <string name="pin_hint">Keep WinDroid on screen to avoid leaving it by accident. Confirm in Android. Android apps still open from Windows. Some of them need WinDroid to be unpinned: your phone may lock then, and Android asks again when you come back. To unpin, come back to Settings → Android apps.</string>
     <string name="pinned_hint">WinDroid is pinned. You can also use the Android unpin gesture. You may need to unlock your phone.</string>
     <string name="pinned_no_settings">Unpin WinDroid first: Android opens no settings while it is pinned.</string>
     <string name="pinning_unavailable">Android could not change screen pinning.</string>
@@ -360,10 +360,10 @@
 
     <!-- Display Resolution & Cutout -->
     <string name="settings_display">Display</string>
-    <string name="display_resolution_default">Next start: %1$d × %2$d (default 16:9)</string>
+    <string name="display_resolution_default">Next start: %1$d × %2$d (16:9)</string>
     <string name="display_resolution_native">Next start: %1$d × %2$d (native)</string>
     <string name="native_resolution">Use native device resolution</string>
-    <string name="native_resolution_about">Experimental. Windows 10 Mobile was designed for 16:9 (1440×2560); native aspect ratios may cause Start screen or Shell scaling and layout quirks. Applies from the next start.</string>
+    <string name="native_resolution_about">On (default): Windows has the shape of this phone’s screen. Off: 1440×2560 (16:9), for which Windows 10 Mobile was designed. Try that if the Start screen or another part looks wrong. Applies from the next start.</string>
     <string name="extend_cutout">Extend into status bar &amp; camera cutout</string>
     <string name="extend_cutout_about">Only with the native resolution. When off (default), Windows stays below the status bar and camera cutout. When on, it uses the full screen height, and the camera may cover a part of it.</string>
     <string name="display_restart_message">The new resolution applies from the next start of Windows.</string>

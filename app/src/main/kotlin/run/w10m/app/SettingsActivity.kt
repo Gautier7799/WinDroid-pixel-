@@ -94,8 +94,6 @@ class SettingsActivity : Activity() {
     private lateinit var systemState: TextView
     private lateinit var restart: Button
     private lateinit var power: Button
-    private lateinit var pin: Button
-    private lateinit var pinHint: TextView
     private lateinit var networkStatus: TextView
     private var network: DefaultNetwork? = null
     private lateinit var graphics: View
@@ -110,6 +108,8 @@ class SettingsActivity : Activity() {
     private lateinit var appsAgain: Button
     private lateinit var appsHow: View
     private lateinit var appsHome: Toggle
+    private lateinit var pin: Button
+    private lateinit var pinHint: TextView
     private lateinit var appsCount: TextView
     private lateinit var appRows: AppRows
     private val appToggles = HashMap<String, Toggle>()
@@ -155,7 +155,7 @@ class SettingsActivity : Activity() {
     /** Android tells nobody that the user has unpinned the app with its gesture, and the page keeps the focus then. */
     private val refreshPinning = object : Runnable {
         override fun run() {
-            if (page == Page.SYSTEM) showPinning()
+            if (page == Page.APPS) showPinning()
             main.postDelayed(this, 1000)
         }
     }
@@ -241,7 +241,6 @@ class SettingsActivity : Activity() {
         updater.onActivityPaused(this)
         main.removeCallbacks(refreshLog)
         main.removeCallbacks(refreshPinning)
-        if (intent.getBooleanExtra(FROM_WINDOWS, false) && (session.state == Session.State.Off || session.state == Session.State.Closing)) session.stayOff = true
         super.onPause()
     }
 
@@ -275,7 +274,7 @@ class SettingsActivity : Activity() {
     }
 
     private fun opened() {
-        if (page == Page.SYSTEM) showPinning()
+        if (page == Page.APPS) showPinning()
         if (page == Page.APPS) loadApps()
         main.removeCallbacks(refreshLog)
         if (page == Page.LOGS) {
@@ -288,7 +287,6 @@ class SettingsActivity : Activity() {
 
     /** To the page that shows how far Windows is, or Windows, as the user has left it or with its Start screen. */
     private fun openWindows(startScreen: Boolean = false) {
-        session.stayOff = false
         if (startScreen && session.state == Session.State.Running) {
             session.link?.key(0x5B, true) // VK_LWIN
             session.link?.key(0x5B, false)
@@ -533,14 +531,8 @@ class SettingsActivity : Activity() {
         return page(Page.SYSTEM, systemBusy) {
             heading(R.string.channel, first = true)
             addView(systemState, look.full(12))
-            addView(restart, look.own(14))
-            addView(power, look.own(14))
+            addView(look.pair(restart, power, alone = Gravity.START), look.full(14))
             know(R.string.restart, restart)
-            pin = look.button()
-            pinHint = look.text(13f, look.soft)
-            know(R.string.pin_screen, pin, R.string.pin_hint)
-            addView(pin, look.own(14))
-            addView(pinHint, look.full(6))
             heading(R.string.network_default)
             networkStatus = look.text()
             addView(networkStatus, look.full(12))
@@ -708,6 +700,11 @@ class SettingsActivity : Activity() {
             appsHome = Toggle(context, look, getString(R.string.android_home_on), Home.held(context), ::askHome)
             addView(appsHome, look.own(2))
             addView(look.text(13f, look.soft).apply { setText(R.string.android_home_about) }, look.full(4))
+            pin = look.button()
+            pinHint = look.text(13f, look.soft)
+            know(R.string.pin_screen, pin, R.string.pin_hint)
+            addView(pin, look.own(14))
+            addView(pinHint, look.full(6))
             appsHow = look.column().apply {
                 heading(R.string.android_apps_look)
                 toggle(R.string.android_apps_colours, R.string.android_apps_colours_about, all.ownColours) { if (it != all.ownColours) all.ownColours = it }

@@ -16,6 +16,7 @@ import android.os.Build
 import android.os.Bundle
 import android.os.SystemClock
 import android.provider.Settings
+import android.util.Log
 import android.view.Gravity
 import android.view.KeyEvent
 import android.view.Surface
@@ -54,6 +55,7 @@ class MainActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (savedInstanceState == null) byIcon(intent)
         // Android has a task of its own for the home screen, and would make a second page beside the one in it.
         if (Home.held(this) && !intent.hasCategory(Intent.CATEGORY_HOME)) {
             startActivity(Home.windows(this))
@@ -116,7 +118,10 @@ class MainActivity : Activity() {
             }
             runOnUiThread { Toast.makeText(this, text, Toast.LENGTH_LONG).show() }
         }
-        root.viewTreeObserver.addOnWindowFocusChangeListener { updateSensors() }
+        root.viewTreeObserver.addOnWindowFocusChangeListener { has ->
+            updateSensors()
+            if (has && !openedInside()) pinAgain()
+        }
         session.camera.onAsk = ::askForCamera
         session.microphone.onAsk = ::askForMicrophone
         session.wifi.onAsk = ::askForNames
@@ -215,18 +220,78 @@ class MainActivity : Activity() {
         return listOf(Settings.Panel.ACTION_WIFI, Settings.ACTION_WIFI_SETTINGS).any { runCatching { startActivity(Intent(it)) }.isSuccess }
     }
 
-    /** An Android app comes over Windows, which stays as it is. Only for a tap that somebody has just made here. */
+    /**
+     * An Android app comes over Windows, which stays as it is. Only for a tap that somebody has just made here.
+     *
+     * While WinDroid is pinned to the screen, Android opens nothing outside of WinDroid's own task. So the app becomes a part of that, if it can be;
+     * WinDroid stays pinned. For the others it is unpinned, for which Android locks a phone that has a screen lock.
+     */
     private fun openAndroidApp(id: String) {
         if (!resumed || session.state != Session.State.Running) return
-        if (getSystemService(ActivityManager::class.java).lockTaskModeState != ActivityManager.LOCK_TASK_MODE_NONE) {
+        if (id == APP_SETTINGS) return settings(null)
+        val pinned = getSystemService(ActivityManager::class.java).lockTaskModeState
+        if (pinned == ActivityManager.LOCK_TASK_MODE_NONE) {
+            session.androidApps.open(this, id)
+            return
+        }
+        if (!session.androidApps.fitsInside(id)) return openUnpinned(id)
+        if (session.androidApps.open(this, id, inside = true)) inside = id to SystemClock.uptimeMillis()
+    }
+
+    /** The app that was opened as a part of the pinned task, and when. */
+    private var inside: Pair<String, Long>? = null
+
+    /**
+     * WinDroid is in front again. If that is at once, the app's first page has only opened another one, in a task of its own, and Android
+     * has refused that without a word to anybody. Then the app is opened the other way: true.
+     */
+    private fun openedInside(): Boolean {
+        val (id, at) = inside ?: return false
+        inside = null
+        if (!resumed || SystemClock.uptimeMillis() - at > AT_ONCE_MS || session.state != Session.State.Running) return false
+        if (getSystemService(ActivityManager::class.java).lockTaskModeState != ActivityManager.LOCK_TASK_MODE_PINNED) return false
+        openUnpinned(id)
+        return true
+    }
+
+    private fun openUnpinned(id: String) {
+        try {
+            if (getSystemService(ActivityManager::class.java).lockTaskModeState != ActivityManager.LOCK_TASK_MODE_PINNED) throw IllegalStateException("managed")
+            stopLockTask()
+        } catch (_: RuntimeException) {
             return Toast.makeText(this, R.string.pinned_no_apps, Toast.LENGTH_LONG).show()
         }
-        session.androidApps.open(this, id)
+        pinAgain = true
+        if (!session.androidApps.open(this, id)) pinAgain()
+    }
+
+    /**
+     * WinDroid was pinned to the screen until somebody opened an Android app here: Android opens none in the meantime. When they come back
+     * it is pinned again. Android asks each time; after a "no" there it is over.
+     */
+    private var pinAgain = false
+
+    private fun pinAgain() {
+        if (!pinAgain || !resumed || !hasWindowFocus()) return
+        pinAgain = false
+        if (session.state != Session.State.Running || isInMultiWindowMode) return
+        if (getSystemService(ActivityManager::class.java).lockTaskModeState != ActivityManager.LOCK_TASK_MODE_NONE) return
+        try {
+            startLockTask()
+        } catch (e: RuntimeException) { // something else is already coming to the front
+            Log.i(Session.TAG, "pinning again", e)
+            pinAgain = true
+        }
+    }
+
+    private fun byIcon(intent: Intent) {
+        if (intent.hasCategory(Intent.CATEGORY_LAUNCHER)) Session.get(this).opened()
     }
 
     /** Android's Home leads here if the user wants it so: then it is Windows' key as well. */
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
+        byIcon(intent)
         val link = session.link ?: return
         if (session.state != Session.State.Running || !intent.hasCategory(Intent.CATEGORY_HOME) || intent.getBooleanExtra(Home.AS_IT_IS, false)) return
         link.key(0x5B, true) // VK_LWIN
@@ -248,6 +313,7 @@ class MainActivity : Activity() {
         applyDisplayRefreshRate()
         updateFpsHud()
         guide.look()
+        panel.links()
         askForCamera()
         askForMicrophone()
         askForNames()
@@ -560,6 +626,12 @@ class MainActivity : Activity() {
 
         /** The one for the names of Wi-Fi networks. */
         const val NAMES = 3
+
+        /** An app that is gone again after so long has not been left by its user. */
+        const val AT_ONCE_MS = 1500L
+
+        /** What Windows says for its tile "App Settings", which is none of Android's apps (nt/android.cpp). */
+        const val APP_SETTINGS = "settings"
 
         /** The one for a file. */
         const val PACK = 4

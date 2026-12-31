@@ -7,6 +7,7 @@ import android.net.Uri
 import android.os.ParcelFileDescriptor
 import android.os.SystemClock
 import android.provider.OpenableColumns
+import android.provider.Settings
 import android.system.Os
 import android.system.OsConstants
 import android.text.format.Formatter
@@ -84,9 +85,24 @@ class Windows(private val context: Context) {
         get() = choices.getBoolean("verbose_log", false)
         set(on) = choices.edit().putBoolean("verbose_log", on).apply()
 
-    /** Whether to use the Android device's portrait resolution instead of the default 1440x2560. Counts from the next start of Windows. */
+    /**
+     * The user has turned Windows off, and it stays off until they turn it on or open WinDroid anew. That its page is seen once more is no wish
+     * for that: they come back from the settings, from the list of Android's apps, or press Home if Windows is the home screen. It is kept, for
+     * Android may end the app in the meantime; but not longer than the phone is on.
+     */
+    var turnedOff: Boolean
+        get() = choices.getInt("turned_off", 0) == boot
+        set(yes) {
+            val now = if (yes) boot else 0
+            if (choices.getInt("turned_off", 0) != now) choices.edit().putInt("turned_off", now).apply()
+        }
+
+    /** How often the phone has been started, from 1. */
+    private val boot = Settings.Global.getInt(context.contentResolver, Settings.Global.BOOT_COUNT, 1).coerceAtLeast(1)
+
+    /** Whether to use the Android device's portrait resolution, or else 1440x2560. Counts from the next start of Windows. */
     var nativeResolution: Boolean
-        get() = choices.getBoolean("native_resolution", false)
+        get() = choices.getBoolean("native_resolution", true)
         set(on) = choices.edit().putBoolean("native_resolution", on).apply()
 
     /** Whether Windows at the device's own resolution also gets the height of the status bar and camera cutout. */

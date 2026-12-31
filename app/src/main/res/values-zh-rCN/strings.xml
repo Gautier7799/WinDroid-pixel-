@@ -152,7 +152,7 @@
     <string name="settings_system">系统</string>
     <string name="pin_screen">固定 WinDroid</string>
     <string name="unpin_screen">解除固定</string>
-    <string name="pin_hint">防止误滑回 Android 桌面。请在系统提示中确认。要解除固定，请回到设置 → 系统。</string>
+    <string name="pin_hint">防止误滑回 Android 桌面。请在系统提示中确认。固定后仍可从 Windows 打开 Android 应用。个别应用需要先解除固定：这时手机可能会锁屏，等你回来时系统会再次询问是否固定。要解除固定，请回到设置 → Android 应用。</string>
     <string name="pinned_hint">WinDroid 已固定。也可以用 Android 系统手势解除固定。系统可能会要求你解锁手机。</string>
     <string name="pinned_no_settings">请先解除固定：WinDroid 固定时，Android 不会打开系统设置。</string>
     <string name="pinning_unavailable">Android 无法更改屏幕固定状态。</string>
@@ -359,10 +359,10 @@
 
     <!-- Display Resolution & Cutout -->
     <string name="settings_display">显示</string>
-    <string name="display_resolution_default">下次启动：%1$d × %2$d（默认 16:9）</string>
+    <string name="display_resolution_default">下次启动：%1$d × %2$d（16:9）</string>
     <string name="display_resolution_native">下次启动：%1$d × %2$d（原生分辨率）</string>
     <string name="native_resolution">使用设备原生分辨率</string>
-    <string name="native_resolution_about">实验性功能。Windows 10 Mobile 专为 16:9（1440×2560）设计，使用原生比例可能会导致开始屏幕或系统界面缩放及布局异常。下次启动时生效。</string>
+    <string name="native_resolution_about">开启时（默认），Windows 按这台手机的屏幕形状显示。关闭时为 1440×2560（16:9），Windows 10 Mobile 正是为它设计的；如果开始屏幕或其他界面显示不正常，可以关闭试试。下次启动时生效。</string>
     <string name="extend_cutout">延伸至状态栏与挖孔区域</string>
     <string name="extend_cutout_about">仅在使用原生分辨率时有效。关闭时（默认），Windows 显示在状态栏和挖孔下方；开启时，Windows 使用整个屏幕高度，部分内容可能被摄像头遮挡。</string>
     <string name="display_restart_message">新分辨率将在下次启动 Windows 时生效。</string>

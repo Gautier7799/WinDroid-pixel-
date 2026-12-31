@@ -42,7 +42,7 @@ class Link(private val name: String, private var width: Int, private var height:
         /** What Windows wants of the phone's Wi-Fi; see [Wifi.take]. */
         fun onWifi(line: String)
 
-        /** An Android app was tapped in Windows; see [AndroidApps.open]. */
+        /** An Android app was tapped in Windows, see [AndroidApps.open], or App Settings. */
         fun onAndroidApp(id: String)
 
         /** Windows wants the phone to vibrate, or to stop; see [Motor.take]. */

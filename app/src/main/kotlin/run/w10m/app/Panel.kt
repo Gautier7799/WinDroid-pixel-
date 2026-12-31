@@ -127,6 +127,11 @@ class Panel(private val activity: Activity, private val look: Look, private val 
         button.setOnClickListener { tap() }
     }
 
+    /** The settings can switch Android's apps on and off while this page stays as it is. */
+    fun links() {
+        fourth.visibility = if (session.state != Session.State.Running && (session.androidApps.on || Home.held(context))) VISIBLE else GONE
+    }
+
     fun show(s: Session.State) {
         val c = context
         val work = s as? Session.State.Unpacking
@@ -162,7 +167,7 @@ class Panel(private val activity: Activity, private val look: Look, private val 
         button(first, null)
         button(second, null)
         button(third, null)
-        fourth.visibility = if (s != Session.State.Running && (session.androidApps.on || Home.held(c))) VISIBLE else GONE
+        links()
         when (s) {
             is Session.State.Unpacking -> {
                 write(title, c.getString(s.work.title))

@@ -154,8 +154,10 @@ class Session private constructor(private val context: Context) : Link.Listener 
         watchers -= watcher
     }
 
-    /** The user was in the settings and Windows is off: coming back from there is not a wish to start it. */
-    var stayOff = false
+    /** The user has opened WinDroid by its icon. */
+    fun opened() {
+        windows.turnedOff = false
+    }
 
     /** Whether there is a view that shows the screen. Windows starts with the first one. */
     fun seen(yes: Boolean) {
@@ -166,10 +168,8 @@ class Session private constructor(private val context: Context) : Link.Listener 
         visible = yes
         device?.seen(yes)
         if (!yes) return
-        val stay = stayOff
-        stayOff = false
         when (state) {
-            State.Off -> if (!stay) start()
+            State.Off -> if (!windows.turnedOff) start()
             State.Limited, is State.Choose, is State.Failed -> {}
             // If the user had left while it was started, Android refused it. Without it Android ends all of Windows in the
             // background, for the processor time that its processes take (02-kernel.md, section 5).
@@ -365,6 +365,7 @@ class Session private constructor(private val context: Context) : Link.Listener 
             if (next == null) next = ::start
             return
         }
+        windows.turnedOff = false
         val mine = ++round
         windows.unfit()?.let { return become(State.Failed(it)) }
         if (!windows.packed) {
@@ -543,6 +544,8 @@ class Session private constructor(private val context: Context) : Link.Listener 
         val link = link
         if (state != State.Running || link == null) return stop()
         val mine = round
+        // Now, and not when it has ended: that takes a while, in which Android may end the app.
+        if (next == null) windows.turnedOff = true
         become(State.Closing)
         sensors.end()
         awake.acquire(CLOSING + 10_000)
@@ -584,6 +587,7 @@ class Session private constructor(private val context: Context) : Link.Listener 
             return what()
         }
         SessionService.stop(context)
+        windows.turnedOff = true
         become(State.Off)
     }
 

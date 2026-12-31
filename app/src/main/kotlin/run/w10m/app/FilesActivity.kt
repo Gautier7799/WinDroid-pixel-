@@ -174,7 +174,6 @@ class FilesActivity : Activity() {
     override fun onBackPressed() = handleBack()
 
     private fun openWindows(startScreen: Boolean = false) {
-        session.stayOff = false
         if (startScreen && session.state == Session.State.Running) {
             session.link?.key(0x5B, true)
             session.link?.key(0x5B, false)

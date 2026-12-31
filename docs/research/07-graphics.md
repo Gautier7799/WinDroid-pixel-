@@ -262,7 +262,7 @@ points, in this order:
 
 [observed] With a screen of 1080x2400 UIX throws 0xE0554958 even with HWRPanel.dll; with 1440x2560 it goes on. The image has
 resources only for 1440x2560.
-[observed, 2026-12-30] With an opt-in native resolution setting and a `resolve_nt_path` fallback in `kernel/src/fs.cpp` that maps
+[observed, 2026-12-30] With the native resolution setting (opt-in then, the default since 0.8.1) and a `resolve_nt_path` fallback in `kernel/src/fs.cpp` that maps
 missing `<Name><W>x<H>.dll` files and `<W>x<H>/` directories to `1440x2560` (without modifying files on disk), a Galaxy S25 Edge
 (`SM-S937B`, Android 17) boots to Start at full `1440x3120` (and Settings → System → About reports `1440x3120`).
 
