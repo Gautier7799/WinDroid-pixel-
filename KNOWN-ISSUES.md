@@ -1,6 +1,6 @@
 # Known issues
 
-State of 0.8.0. "Tested" means virtual machines with Android 12 and 16 unless a phone is named.
+State of 0.8.1. "Tested" means virtual machines with Android 12 and 16 unless a phone is named.
 
 ## Will not work
 

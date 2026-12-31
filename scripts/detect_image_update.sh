@@ -30,10 +30,11 @@ IMAGE_PATHS=(
 )
 
 # Up to this commit the changes to IMAGE_PATHS were looked at by hand, and the last published image is still the right one:
-# full.toml has new checksums (pntd3d, pntcamera) and new files (pntmic, pntvideo, pntaac), and app/overlay/ brings all of them to every
-# installation; each file there was compared with its checksum in full.toml.
+# full.toml and own-apps.toml have new checksums and new files (pntd3d, pntcamera, pntmic, pntvideo, pntaac, setup.exe, our own apps), and
+# app/overlay/ brings all of them to every installation; each file there was compared with its checksum. The new start of MEDIADATASVC
+# is set by the kernel in older images, too (registry.cpp).
 # Without this a tag would point the app at an image that nobody has published. It is ignored once a newer image is out.
-IMAGE_CHECKED_AT="2b7f43618593da1690db7a1a00bdc0d29d52e471"
+IMAGE_CHECKED_AT="1441ea09d25a86a9bfd3e78aa16b50b353720535"
 
 # Resolve owner/repo.
 REPO="${GH_REPO:-}"
