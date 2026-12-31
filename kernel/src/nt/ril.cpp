@@ -6,6 +6,7 @@
 #include <cstring>
 #include <deque>
 #include <mutex>
+#include <thread>
 #include <vector>
 
 #include "../log.hpp"
@@ -78,6 +79,16 @@ struct RilSignalQuality {
     i32 nSNRStrength;
 };
 static_assert(sizeof(RilSignalQuality) == 0x1C);
+
+// RILADDRESS as CellularAPI.dll reads it (0x1800528b0 hands back 0x210 B).
+struct RilAddress {
+    u32 cbSize;
+    u32 dwParams;
+    u32 dwType;
+    u32 dwNumPlan;
+    char16_t wszAddress[256];
+};
+static_assert(sizeof(RilAddress) == 0x210);
 #pragma pack(pop)
 
 struct RilState {
@@ -615,12 +626,34 @@ NTSTATUS ril_write(Call& c, const std::shared_ptr<File>& f, u64 buf, u32 len) {
         case 76:  // RIL_GetMsgInUiccStatus
         case 78:  // RIL_SetMsgMemoryStatus
         case 79:  // RIL_SendMsg
-        case 80:  // RIL_GetSMSC
         case 81:  // RIL_SetSMSC
         case 82: { // RIL_GetIMSStatus (SMS transport is not implemented)
             u32 err[4] = {16, 0, 0x81000001u, 0};
             PN_REFUSED("[ril] unsupported call/SMS command cmd=%u", req.cmd_id);
             push_reply(st, 2, req.cmd_id, req.context, err, sizeof(err));
+            break;
+        }
+        case 80: {  // RIL_GetSMSC(dwExecutor = p0) -> RILADDRESS of the SMSC Android reports
+            const u32 exec = p0 < kMaxSims ? p0 : 0u;
+            CellularState cs{};
+            {
+                win32k::UserGuard g;
+                cs = phone().cellular[exec];
+            }
+            if (!cs.smsc[0]) {
+                u32 err[4] = {16, 0, 0x81000001u, 0};
+                PN_REFUSED("[ril] cmd=80 exec=%u: Android reported no SMSC for this slot", exec);
+                push_reply(st, 2, req.cmd_id, req.context, err, sizeof(err));
+                break;
+            }
+            RilAddress ra{};
+            ra.cbSize = sizeof(ra);
+            ra.dwParams = 0x07u;  // ADDRESSTYPE | NUMPLAN | ADDRESS
+            ra.dwType = 1u;       // RIL_ADDRTYPE_INTERNATIONAL
+            ra.dwNumPlan = 1u;    // RIL_NUMPLAN_TELEPHONE
+            copy_utf8_to_u16(cs.smsc, ra.wszAddress, std::size(ra.wszAddress));
+            PN_INFO("[ril] cmd=80 exec=%u -> the SMSC Android reported for this slot", exec);
+            push_reply(st, 1, req.cmd_id, req.context, &ra, sizeof(ra));
             break;
         }
         case 91: {  // RIL_GetRFState (0x5b) -> match cellular_os_enabled

@@ -70,11 +70,13 @@ static bool cellular_line(const char* text) {
     int bw_khz = 0, channel = -1, pci = -1, ca = 0, emergency = 0;
     char sim_mccmnc[16] = {}, net_mccmnc[16] = {}, country[8] = {}, hex_carrier[128] = {}, hex_sim_name[128] = {};
     char hex_band[48] = {}, snr_tok[16] = {};
+    char imsi[16] = {}, iccid[24] = {}, msisdn[24] = {}, smsc[24] = {};
     const int parsed = std::sscanf(
-        text, "%d %d %d %d %d %d %d %d %15s %15s %7s %127s %127s %47s %d %d %d %15s %d %d",
+        text, "%d %d %d %d %d %d %d %d %15s %15s %7s %127s %127s %47s %d %d %d %15s %d %d %15s %23s %23s %23s",
         &slot, &sim, &svc, &data, &roaming, &bars, &dbm, &type,
         sim_mccmnc, net_mccmnc, country, hex_carrier, hex_sim_name,
-        hex_band, &bw_khz, &channel, &pci, snr_tok, &ca, &emergency);
+        hex_band, &bw_khz, &channel, &pci, snr_tok, &ca, &emergency,
+        imsi, iccid, msisdn, smsc);
     if (parsed < 8) return false;
     if (slot < 0 || static_cast<size_t>(slot) >= kMaxSims) return false;
     CellularState next{};
@@ -105,15 +107,20 @@ static bool cellular_line(const char* text) {
     }
     if (parsed >= 19) next.carrier_aggregation = ca != 0;
     if (parsed >= 20) next.emergency_only = emergency != 0;
+    if (parsed >= 21) copy_opt_field(imsi, next.imsi, sizeof(next.imsi));
+    if (parsed >= 22) copy_opt_field(iccid, next.iccid, sizeof(next.iccid));
+    if (parsed >= 23) copy_opt_field(msisdn, next.msisdn, sizeof(next.msisdn));
+    if (parsed >= 24) copy_opt_field(smsc, next.smsc, sizeof(next.smsc));
     {
         win32k::UserGuard g;
         p.cellular[slot] = next;
         ++p.cellular_seq;
     }
-    PN_INFO("[phone] cellular slot=%d sim=%d service=%d emg=%d data=%d roam=%d bars=%u type=%u band=%s bw=%d ca=%d",
+    PN_INFO("[phone] cellular slot=%d sim=%d service=%d emg=%d data=%d roam=%d bars=%u type=%u band=%s bw=%d ca=%d ids=%d/%d/%d/%d",
             slot, next.sim_present, next.in_service, next.emergency_only, next.data_connected,
             next.roaming, next.bars, next.radio_type, next.band[0] ? next.band : "-",
-            next.bandwidth_khz, next.carrier_aggregation);
+            next.bandwidth_khz, next.carrier_aggregation,
+            next.imsi[0] != 0, next.iccid[0] != 0, next.msisdn[0] != 0, next.smsc[0] != 0);
     p.changed.notify_all();
     return true;
 }

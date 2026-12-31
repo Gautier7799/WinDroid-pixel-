@@ -22,6 +22,7 @@ import android.telephony.CellSignalStrengthWcdma
 import android.telephony.NetworkRegistrationInfo
 import android.telephony.ServiceState
 import android.telephony.SignalStrength
+import android.telephony.SmsManager
 import android.telephony.SubscriptionManager
 import android.telephony.TelephonyCallback
 import android.telephony.TelephonyDisplayInfo
@@ -35,6 +36,11 @@ import android.telephony.TelephonyManager
  *   `  <carrier_hex> <sim_name_hex> <band_hex> <bw_khz> <channel> <pci> <snr_db_or_dash> <ca> <emergency>`
  * and the master mobile-data toggle:
  *   `C toggle <0|1>`
+ *
+ * The last four fields of a slot line are the subscriber identifiers Android was willing to give an ordinary app:
+ * `imsi`, `iccid`, `msisdn` and `smsc`; `-` where Android refuses. READ_PHONE_STATE is needed for them, and Android 10
+ * and later answer the ICCID only to privileged apps, so that field is usually `-`. They are read once per subscription
+ * and never logged.
  *
  * Without READ_PHONE_STATE, slot 0 still detects active mobile data via [ConnectivityManager] (`TRANSPORT_CELLULAR`);
  * with READ_PHONE_STATE, per-SIM state, carrier/SPN names, MCC/MNC, ISO country, roaming, signal bars (0..4), dBm/RSRP,
@@ -57,6 +63,35 @@ class Cellular(private val context: Context) {
     private var tell: ((String) -> Unit)? = null
     private var sendRaw: ((String) -> Unit)? = null
     private val lastLine = arrayOf("", "")
+
+    /** What Android answers about one subscription's identities; read once per subscription, never logged. */
+    private data class Identities(
+        val imsi: String = "",
+        val iccid: String = "",
+        val msisdn: String = "",
+        val smsc: String = "",
+    )
+
+    private val identities = HashMap<Int, Identities>()
+
+    private fun identitiesFor(subId: Int, mgr: TelephonyManager): Identities {
+        identities[subId]?.let { return it }
+        val id = Identities(
+            imsi = runCatching { mgr.subscriberId.orEmpty() }.getOrDefault(""),
+            // ANSWERED BY PRIVILEGED APPS ONLY since Android 10; normally empty here.
+            iccid = runCatching { mgr.simSerialNumber.orEmpty() }.getOrDefault(""),
+            msisdn = runCatching { mgr.line1Number.orEmpty() }.getOrDefault(""),
+            // getSmscAddress() arrived in API 33; ask it only there.
+            smsc = if (Build.VERSION.SDK_INT >= 33) {
+                runCatching { SmsManager.getSmsManagerForSubscriptionId(subId).smscAddress.orEmpty() }
+                    .getOrDefault("")
+            } else {
+                ""
+            },
+        )
+        identities[subId] = id
+        return id
+    }
 
     private var cellNetwork: Network? = null
     private var cellCallback: ConnectivityManager.NetworkCallback? = null
@@ -89,6 +124,10 @@ class Cellular(private val context: Context) {
         val carrier: String = "",
         val simName: String = "",
         val hasPhonePermission: Boolean = false,
+        val imsi: String = "",
+        val iccid: String = "",
+        val msisdn: String = "",
+        val smsc: String = "",
     )
 
     var snapshots: List<Snapshot> = listOf(Snapshot(slot = 0), Snapshot(slot = 1))
@@ -231,6 +270,7 @@ class Cellular(private val context: Context) {
     }
 
     private fun refreshSlots() {
+        identities.clear()
         stopAllWatchers()
         subListener?.let { runCatching { subscriptions?.removeOnSubscriptionsChangedListener(it) } }
         subListener = null
@@ -408,6 +448,7 @@ class Cellular(private val context: Context) {
                     val sig = w?.signal ?: runCatching { mgr.signalStrength }.getOrNull()
                     val metrics = if (inService || emergencyOnly) extractSignal(sig, radioType) else SignalMetrics(0, -113, null, null)
                     val carrier = netName.ifBlank { simName }.ifBlank { if (inService) "Cellular" else "" }
+                    val ids = identitiesFor(subId, mgr)
                     return Snapshot(
                         slot = slot,
                         simPresent = simPresent,
@@ -433,6 +474,10 @@ class Cellular(private val context: Context) {
                         carrier = carrier,
                         simName = simName,
                         hasPhonePermission = true,
+                        imsi = ids.imsi,
+                        iccid = ids.iccid,
+                        msisdn = ids.msisdn,
+                        smsc = ids.smsc,
                     )
                 }
             }
@@ -498,7 +543,8 @@ class Cellular(private val context: Context) {
         return "C ${snap.slot} ${bit(snap.simPresent)} ${bit(snap.inService)} ${bit(snap.dataConnected)} " +
             "${bit(snap.roaming)} ${snap.bars} ${snap.dbm} ${snap.radioType} " +
             "$simMcc $netMcc $country $carrierHex $simNameHex " +
-            "$bandHex ${snap.bandwidthKhz} ${snap.channel} ${snap.pci} $snrTok ${bit(snap.carrierAggregation)} ${bit(snap.emergencyOnly)}"
+            "$bandHex ${snap.bandwidthKhz} ${snap.channel} ${snap.pci} $snrTok ${bit(snap.carrierAggregation)} ${bit(snap.emergencyOnly)} " +
+            "${cleanToken(snap.imsi)} ${cleanToken(snap.iccid)} ${cleanToken(snap.msisdn)} ${cleanToken(snap.smsc)}"
     }
 
     private fun cleanToken(s: String): String =

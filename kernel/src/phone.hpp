@@ -8,8 +8,11 @@
 //   W back                                      Android's panel of networks (W panel, host.cpp) is closed, or was not opened
 //   C <slot 0|1> <sim 0|1> <in_service 0|1> <data 0|1> <roaming 0|1> <bars 0..4> <dBm> <type 0..6>
 //       <sim_mccmnc or -> <net_mccmnc or -> <country or -> <carrier_hex or -> <sim_name_hex or ->
-//       [<band_hex or -> <bw_khz> <channel> <pci> <snr_db or -> <ca 0|1> <emergency 0|1>]
-//                                               Per-SIM status & RF band from Android (up to 2 slots, modeled on Droidmony)
+//       [<band_hex or -> <bw_khz> <channel> <pci> <snr_db or -> <ca 0|1> <emergency 0|1>
+//        [<imsi or -> <iccid or -> <msisdn or -> <smsc or ->]]
+//                                               Per-SIM status & RF band from Android (up to 2 slots, modeled on Droidmony).
+//                                               The subscriber identifiers are the last four and optional: `-` means
+//                                               Android did not give that one to the app. They are never logged.
 //   C toggle <0|1>                              OS/UI cellular data switch
 //   Z <place>                                   the time zone, as Europe/Berlin; again when the clock was set
 #pragma once
@@ -43,6 +46,11 @@ struct CellularState {
     char carrier[64] = {};
     char sim_name[64] = {};
     char band[24] = {};
+    // As Android reported them; empty when it would not give that identifier to an ordinary app.
+    char imsi[16] = {};
+    char iccid[24] = {};
+    char msisdn[24] = {};
+    char smsc[24] = {};
 };
 
 // The session's; the user lock guards the texts.

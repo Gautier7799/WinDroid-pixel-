@@ -284,10 +284,10 @@ std::vector<u8> build_ready_info_payload(size_t /*slot*/, const CellularState& c
     append_ndis_header(p, 0x80, 1, 0);
     append_u32(p, cs.sim_present ? kWwanReadyInitialized : kWwanReadySimNotInserted);
     append_u32(p, cs.emergency_only ? 1u : 0u);
-    // IMSI and ICCID are privileged identifiers on Android. Keep the fixed-width
-    // fields empty rather than synthesizing values that Windows could mistake as real.
-    append_wstr(p, kSubscriberIdLen, "");
-    append_wstr(p, kSimIccIdLen, "");
+    // Only what Android gave this app: an ordinary app may read the IMSI but not the ICCID.
+    // A field Android did not fill stays empty; nothing is synthesized.
+    append_wstr(p, kSubscriberIdLen, cs.imsi);
+    append_wstr(p, kSimIccIdLen, cs.iccid);
     append_u32(p, 0u);  // InfoFlags
     append_u32(p, 0u);  // TNListHeader.ElementType
     append_u32(p, 0u);  // TNListHeader.ElementCount
