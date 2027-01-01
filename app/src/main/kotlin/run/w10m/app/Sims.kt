@@ -1,0 +1,54 @@
+package run.w10m.app
+
+import android.content.Context
+import android.os.Build
+import android.telephony.SubscriptionManager
+import android.telephony.TelephonyManager
+
+/**
+ * Which Android subscription is the SIM in a Windows slot.
+ *
+ * Windows counts slots from zero; Android numbers subscriptions, and the number changes when a SIM is taken out and put
+ * back. One place decides, so that the cellular bridge, the network page and SMS all mean the same SIM by "slot 1".
+ */
+object Sims {
+    const val MAX = 2
+
+    fun manager(context: Context): SubscriptionManager? =
+        runCatching { context.getSystemService(SubscriptionManager::class.java) }.getOrNull()
+
+    fun telephony(context: Context): TelephonyManager? =
+        runCatching { context.getSystemService(TelephonyManager::class.java) }.getOrNull()
+
+    /** The subscription of a slot, or INVALID_SUBSCRIPTION_ID when no SIM is there. */
+    fun subscriptionForSlot(context: Context, slot: Int): Int = runCatching {
+        if (Build.VERSION.SDK_INT >= 34) {
+            SubscriptionManager.getSubscriptionId(slot)
+        } else {
+            val ids = manager(context)?.getSubscriptionIds(slot)
+            if (ids != null && ids.isNotEmpty()) ids[0] else SubscriptionManager.INVALID_SUBSCRIPTION_ID
+        }
+    }.getOrDefault(SubscriptionManager.INVALID_SUBSCRIPTION_ID)
+
+    /** The slot whose SIM is in a call, or 0 when Android says none is: Windows numbers the call's executor by it. */
+    fun slotInCall(context: Context): Int {
+        val tm = telephony(context) ?: return 0
+        val slot = runCatching {
+            (0 until MAX).firstOrNull { slot ->
+                val subId = subscriptionForSlot(context, slot)
+                SubscriptionManager.isValidSubscriptionId(subId) &&
+                    callState(tm, subId) != TelephonyManager.CALL_STATE_IDLE
+            }
+        }.getOrNull()
+        return slot ?: 0
+    }
+
+    /** A manager for one subscription: the only public way to ask a single SIM about its own call. */
+    private fun callState(tm: TelephonyManager, subId: Int): Int =
+        runCatching { tm.createForSubscriptionId(subId).callState }.getOrDefault(TelephonyManager.CALL_STATE_IDLE)
+
+    /** The slot a subscription is in, or -1 when Android does not know it. */
+    fun slotForSubscription(subId: Int): Int = runCatching {
+        if (SubscriptionManager.isValidSubscriptionId(subId)) SubscriptionManager.getSlotIndex(subId) else -1
+    }.getOrDefault(-1)
+}

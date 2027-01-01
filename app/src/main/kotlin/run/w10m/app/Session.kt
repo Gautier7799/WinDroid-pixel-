@@ -109,6 +109,8 @@ class Session private constructor(private val context: Context) : Link.Listener 
     val microphone = Microphone(context)
     private val films = Films()
     val wifi = Wifi(context)
+    val cellular = Cellular(context)
+    val sms = Sms(context)
     private val motor = Motor(context)
     val androidApps = AndroidApps(context, this)
     /** An Android app was tapped in Windows: its Id there. */
@@ -455,6 +457,8 @@ class Session private constructor(private val context: Context) : Link.Listener 
             device = Device(context, main, l::tell).apply { seen(visible); start() }
             camera.begin(l::tell)
             wifi.begin(l::tell, l::sendLine)
+            cellular.begin(l::tell, l::sendLine)
+            sms.begin(l::tell)
             if (windows.shareSensors && !settingUp) sensors.begin(l::tell)
         }
         windows.checkRemoteImageUpdateInBackground()
@@ -599,6 +603,8 @@ class Session private constructor(private val context: Context) : Link.Listener 
         device = null
         camera.end()
         wifi.end()
+        cellular.end()
+        sms.stop()
         sensors.end()
         link?.close()
         link = null
@@ -685,6 +691,10 @@ class Session private constructor(private val context: Context) : Link.Listener 
     override fun onFilms(memory: java.io.FileDescriptor?) = films.take(memory)
 
     override fun onWifi(line: String) = wifi.take(line)
+
+    override fun onCellular(line: String) {
+        if (line.startsWith("C sms ")) sms.take(line) else cellular.take(line)
+    }
 
     override fun onMotor(line: String) = motor.take(line)
 

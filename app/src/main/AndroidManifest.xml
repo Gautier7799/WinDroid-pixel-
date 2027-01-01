@@ -4,6 +4,17 @@
     <uses-permission android:name="android.permission.INTERNET" />
     <!-- Which network Windows is on, and when it changes. -->
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <!-- Optional: reads Android SIM carrier, subscriber identifiers, signal strength, and 3G/4G/5G radio type for
+         the Cellular bridge. -->
+    <uses-permission android:name="android.permission.READ_PHONE_STATE" />
+    <!-- SMS between Android and Windows: messages that arrive, and the ones Windows asks to send. Asked for when the
+         user turns the cellular bridge on, not at the first start. -->
+    <uses-permission android:name="android.permission.RECEIVE_SMS" />
+    <uses-permission android:name="android.permission.SEND_SMS" />
+    <!-- Calls dialled in Windows go to Android's Telecom; a call is placed only when the user allows this. -->
+    <uses-permission android:name="android.permission.CALL_PHONE" />
+    <!-- Answering and ending a call from Windows. -->
+    <uses-permission android:name="android.permission.ANSWER_PHONE_CALLS" />
     <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
     <uses-permission android:name="android.permission.CHANGE_WIFI_STATE" />
     <!-- Android gives the names of Wi-Fi networks to no app without these. Asked for when the user looks at the networks in Windows. -->
@@ -201,6 +212,15 @@
                 <action android:name="android.content.action.DOCUMENTS_PROVIDER" />
             </intent-filter>
         </provider>
+        <!-- Messages that arrive go to the kernel, which hands them to Windows as a modem would. -->
+        <receiver
+            android:name=".SmsReceiver"
+            android:exported="true"
+            android:permission="android.permission.BROADCAST_SMS">
+            <intent-filter android:priority="999">
+                <action android:name="android.provider.Telephony.SMS_RECEIVED" />
+            </intent-filter>
+        </receiver>
         <service
             android:name=".SessionService"
             android:exported="false"

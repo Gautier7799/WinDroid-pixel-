@@ -8,7 +8,7 @@ State of 0.8.1. "Tested" means virtual machines with Android 12 and 16 unless a 
   all 28 preinstalled Store apps open locally, and Word, Excel, and PowerPoint create and edit local documents offline as of 0.7.6,
   while OneNote and features requiring retired online endpoints still ask for sign-in and will not connect).
 - **Phones with memory pages of 16 KB.** Windows' programs are made for pages of 4 KB.
-- **Telephony, SMS, Bluetooth, NFC**: not goals (Phone opens with a virtual no-SIM line).
+- **Calls and SMS**: not yet connected to Android. The experimental cellular branch mirrors SIM, registration, radio and signal state, but call and SMS commands are refused rather than falsely acknowledged. Bluetooth and NFC remain out of scope.
 
 ## Phones
 

@@ -7,6 +7,8 @@
 #   FORCE_PUBLISH        Set to "true" to force needs_image=true.
 #   IMAGE_ASSET          Release asset filename to look for (default: windows.w10p).
 #   GH_REPO              owner/repo (auto-detected from git remote / gh if unset).
+#   IMAGE_REPO           owner/repo whose releases hold IMAGE_ASSET; default: GH_REPO. A fork builds the app but
+#                        keeps the image where it was published, so it names that repository here.
 #   GH_TOKEN             GitHub token for `gh api` (optional for public repos).
 #   GITHUB_OUTPUT        If set, writes needs_image, image_tag, prev_image_tag, reason.
 #   GITHUB_STEP_SUMMARY  If set, appends a Markdown summary table.
@@ -43,15 +45,19 @@ if [[ -z "$REPO" ]]; then
   REPO="$(printf '%s' "$REMOTE_URL" | sed -nE 's#.*github\.com[:/]([^/]+/[^/.]+)(\.git)?$#\1#p')"
 fi
 
-# Find the most recent published (non-draft) GitHub Release (other than CURRENT_TAG) that already has IMAGE_ASSET
-# AND whose git tag exists locally so we can diff against it.
+# The repository whose releases hold IMAGE_ASSET. A fork builds the app but the image stays where it was published.
+IMAGE_REPO="${IMAGE_REPO:-$REPO}"
+
+# Find the most recent published (non-draft) GitHub Release (other than CURRENT_TAG) that already has IMAGE_ASSET.
 PREV_IMAGE_TAG=""
-if [[ -n "$REPO" ]] && command -v gh >/dev/null 2>&1; then
+if [[ -n "$IMAGE_REPO" ]] && command -v gh >/dev/null 2>&1; then
   CANDIDATES="$(
-    gh api --paginate "repos/${REPO}/releases?per_page=100" \
+    gh api --paginate "repos/${IMAGE_REPO}/releases?per_page=100" \
       --jq ".[] | select(.draft == false) | select(.assets | any(.name == \"${IMAGE_ASSET}\")) | .tag_name" \
       2>/dev/null || true
   )"
+  # The newest one whose tag is here, so that the image inputs can be compared against it; a fork has no tags of the
+  # repository it forked, so the newest one at all is taken then.
   while IFS= read -r tag; do
     [[ -n "$tag" ]] || continue
     [[ "$tag" != "$CURRENT_TAG" ]] || continue
@@ -59,7 +65,12 @@ if [[ -n "$REPO" ]] && command -v gh >/dev/null 2>&1; then
       PREV_IMAGE_TAG="$tag"
       break
     fi
+    [[ -n "$PREV_IMAGE_TAG" ]] || PREV_IMAGE_TAG="$tag"
   done <<< "$CANDIDATES"
+fi
+PREV_IMAGE_TAG_LOCAL="false"
+if [[ -n "$PREV_IMAGE_TAG" ]] && git rev-parse -q --verify "refs/tags/${PREV_IMAGE_TAG}^{commit}" >/dev/null 2>&1; then
+  PREV_IMAGE_TAG_LOCAL="true"
 fi
 
 CHANGED_FILES=""
@@ -72,6 +83,9 @@ if [[ "$FORCE_PUBLISH" == "true" ]]; then
 elif [[ -z "$PREV_IMAGE_TAG" ]]; then
   NEEDS_IMAGE="true"
   REASON="no previous GitHub Release contains ${IMAGE_ASSET}"
+elif [[ "$PREV_IMAGE_TAG_LOCAL" != "true" ]]; then
+  NEEDS_IMAGE="false"
+  REASON="${PREV_IMAGE_TAG} is not in this clone, so the image inputs were not compared; its image is reused"
 else
   SINCE="$PREV_IMAGE_TAG"
   if git merge-base --is-ancestor "$PREV_IMAGE_TAG" "$IMAGE_CHECKED_AT" 2>/dev/null \
@@ -88,6 +102,13 @@ else
   fi
 fi
 
+# An image published in another repository cannot be replaced from here: the one that is there is reused, and a tag
+# of this repository must not point the app at an image this repository would have had to publish.
+if [[ -n "$PREV_IMAGE_TAG" && "$IMAGE_REPO" != "$REPO" ]]; then
+  NEEDS_IMAGE="false"
+  REASON="the image is published in ${IMAGE_REPO} as ${PREV_IMAGE_TAG}; this repository builds the app only"
+fi
+
 # Resolve BuildConfig.IMAGE_TAG for the APK:
 # - Tag release with image changes -> current tag (will publish windows.w10p to this tag)
 # - Otherwise reuse PREV_IMAGE_TAG if one exists (APK/kernel-only hotfix reuses last published image)
@@ -102,6 +123,7 @@ else
 fi
 
 echo "[detect-image] current_tag=${CURRENT_TAG:-<none>}"
+echo "[detect-image] image_repo=${IMAGE_REPO:-<none>}"
 echo "[detect-image] prev_image_tag=${PREV_IMAGE_TAG:-<none>}"
 echo "[detect-image] needs_image=${NEEDS_IMAGE} (${REASON})"
 echo "[detect-image] image_tag=${IMAGE_TAG}"
@@ -113,6 +135,7 @@ fi
 if [[ -n "${GITHUB_OUTPUT:-}" ]]; then
   {
     echo "needs_image=${NEEDS_IMAGE}"
+    echo "image_repo=${IMAGE_REPO}"
     echo "image_tag=${IMAGE_TAG}"
     echo "prev_image_tag=${PREV_IMAGE_TAG}"
     echo "reason=${REASON}"
@@ -126,6 +149,7 @@ if [[ -n "${GITHUB_STEP_SUMMARY:-}" ]]; then
     echo "| Field | Value |"
     echo "| --- | --- |"
     echo "| Current tag | \`${CURRENT_TAG:-none}\` |"
+    echo "| Image repository | \`${IMAGE_REPO:-none}\` |"
     echo "| Previous image release | \`${PREV_IMAGE_TAG:-none}\` |"
     echo "| Needs new image | \`${NEEDS_IMAGE}\` |"
     echo "| Resolved \`BuildConfig.IMAGE_TAG\` | \`${IMAGE_TAG}\` |"

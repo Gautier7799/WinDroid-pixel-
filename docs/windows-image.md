@@ -52,6 +52,10 @@ Two profiles: `core` is what the app uses; `full` also has the large Store apps,
 
 - **Into the APK:** with the pack at `work/pack/core.w10p`, `./gradlew assembleRelease` puts it in ([Building](building.md)). Do not pass
   such an APK on.
+- **From a release:** the app asks for `https://github.com/<owner>/<repo>/releases/download/<tag>/windows.w10p` (and the `.sha256`
+  beside it), with the repository and the tag baked in at build time. `scripts/detect_image_update.sh` resolves both: the newest release
+  of the image repository that holds the file. The builds of this project use `WindySha/WinDroid` `v0.7.6`, the newest release that
+  carries the image, so the repository variable `W10M_IMAGE_REPO` is only for a build that publishes its own.
 - **As a file:** copy it to the phone, for example with `adb push work/pack/core.w10p /sdcard/Download/windows.w10p`, and choose it in the
   app. The app takes its own copy, and deletes it once Windows has completed its first start; the file in *Download* can go as soon as it is copied.
 

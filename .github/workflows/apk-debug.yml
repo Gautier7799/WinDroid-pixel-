@@ -1,0 +1,187 @@
+# Builds a Debug APK of the kernel and the app, and keeps it as the run's artifact.
+#
+# Debug builds are signed with the debug key Gradle makes on the runner, which is what makes them easy to try on a
+# phone and impossible to publish: this workflow touches neither the project's key nor its secrets, and never
+# publishes a release. The APK of the APK workflow is the one to install over an existing WinDroid.
+name: APK Debug
+
+on:
+  workflow_dispatch:
+  push:
+    branches: ['work/**']
+    paths-ignore: ['**/*.md', 'docs/**', 'assets/**', '.github/ISSUE_TEMPLATE/**']
+
+concurrency:
+  group: apk-debug-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  NDK_VERSION: 28.2.13676358
+
+jobs:
+  build-debug:
+    runs-on: ubuntu-24.04
+    # A debug build of the kernel and the app takes about 25 minutes on a fast runner; keep headroom for a slow one.
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: 21
+
+      - name: Tools
+        run: |
+          set -euo pipefail
+          sudo apt-get update -q && sudo apt-get install -yq ninja-build jq unzip cmake
+          # GitHub's images carry rustup; a runner that does not gets it here, guarded so GitHub's own runs pay nothing.
+          if ! command -v rustup > /dev/null; then
+            curl -fsSL https://static.rust-lang.org/rustup/dist/x86_64-unknown-linux-gnu/rustup-init -o "$RUNNER_TEMP/rustup-init"
+            chmod +x "$RUNNER_TEMP/rustup-init"
+            "$RUNNER_TEMP/rustup-init" -y --profile minimal --default-toolchain stable
+            echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+          fi
+          export PATH="$HOME/.cargo/bin:$PATH"
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+          rustup target add aarch64-linux-android
+
+      # GitHub's images ship the SDK, but a runner that does not (or one whose SDK lacks this NDK) would fail further on
+      # with a bare "No such file or directory", so the SDK is put where the build expects it either way.
+      - name: Android SDK
+        run: |
+          set -euo pipefail
+          SDK="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
+          if [ ! -x "$SDK/cmdline-tools/latest/bin/sdkmanager" ]; then
+            mkdir -p "$SDK/cmdline-tools"
+            curl -fsSL https://dl.google.com/android/repository/commandlinetools-linux-13114758_latest.zip -o "$RUNNER_TEMP/cmdline-tools.zip"
+            unzip -q "$RUNNER_TEMP/cmdline-tools.zip" -d "$SDK/cmdline-tools"
+            mv "$SDK/cmdline-tools/cmdline-tools" "$SDK/cmdline-tools/latest"
+          fi
+          # The licences come first, through yes, whose SIGPIPE must not fail the step: hence no pipefail for that line.
+          set +o pipefail
+          yes | "$SDK/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$SDK" --licenses > /dev/null
+          set -o pipefail
+          "$SDK/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$SDK" "platform-tools" "ndk;$NDK_VERSION" \
+            "platforms;android-36" "build-tools;36.0.0" > /dev/null
+          {
+            echo "ANDROID_HOME=$SDK"
+            echo "ANDROID_SDK_ROOT=$SDK"
+            echo "ANDROID_NDK_HOME=$SDK/ndk/$NDK_VERSION"
+          } >> "$GITHUB_ENV"
+          ls "$SDK/ndk/$NDK_VERSION" > /dev/null
+
+      # Printed so that a failure can be told from an environment that differs from what the build expects.
+      - name: Runner
+        run: |
+          set -x
+          uname -srm; nproc; df -h / | tail -n1
+          java -version 2>&1 | head -n1
+          cmake --version | head -n1; ninja --version
+          rustc --version; cargo --version
+          ls "$ANDROID_HOME/platforms" "$ANDROID_HOME/build-tools" "$ANDROID_NDK_HOME"
+          git --version; git rev-parse --short HEAD
+
+      - uses: actions/cache@v6
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: deps-${{ hashFiles('crates/*/Cargo.lock', 'app/*.kts', 'app/gradle/wrapper/gradle-wrapper.properties') }}
+
+      - name: Kernel
+        run: JOBS=$(nproc) kernel/scripts/build.sh
+
+      # The image the APK will ask for is resolved the same way as in the release workflow, so a build of a branch
+      # points at the release that holds windows.w10p instead of at one of this repository that never has it.
+      - name: Windows image
+        id: image
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          IMAGE_REPO: ${{ vars.W10M_IMAGE_REPO || 'WindySha/WinDroid' }}
+        run: scripts/detect_image_update.sh
+
+      # The parts of the phone bridge that need no phone: the SMS codec (a plain computer's compiler) and the app's
+      # Kotlin codec and inbox (the JVM). They run before the APK is built, so a broken bridge stops the build here.
+      - name: Bridge tests
+        run: |
+          set -euo pipefail
+          kernel/tests/host/run.sh
+          cd app
+          ./gradlew --no-daemon :testDebugUnitTest \
+            -Pw10m.pack= \
+            -Pw10m.imageRepo="${{ steps.image.outputs.image_repo }}" \
+            -Pw10m.imageTag="${{ steps.image.outputs.image_tag }}" \
+            -Pw10m.updateRepo="${{ github.repository }}"
+          # A unit-test task with nothing to run also succeeds, so the results are counted: no tests is a failure.
+          RESULTS="$PWD/build/test-results/testDebugUnitTest"
+          ls "$RESULTS"/*.xml
+          RAN=$(grep -h -o 'tests="[0-9]*"' "$RESULTS"/*.xml | grep -o '[0-9]*' | awk '{n+=$1} END {print n+0}')
+          FAILED=$(grep -h -o 'failures="[0-9]*"' "$RESULTS"/*.xml | grep -o '[0-9]*' | awk '{n+=$1} END {print n+0}')
+          echo "unit tests: $RAN run, $FAILED failed"
+          [ "$RAN" -ge 30 ] || { echo "::error::only $RAN unit test(s) ran"; exit 1; }
+          [ "$FAILED" -eq 0 ] || { echo "::error::$FAILED unit test(s) failed"; exit 1; }
+
+      - name: App (debug)
+        run: |
+          cd app
+          ./gradlew --no-daemon assembleDebug \
+            -Pw10m.pack= \
+            -Pw10m.imageRepo="${{ steps.image.outputs.image_repo }}" \
+            -Pw10m.imageTag="${{ steps.image.outputs.image_tag }}" \
+            -Pw10m.updateRepo="${{ github.repository }}"
+          APK=$(ls build/outputs/apk/debug/*.apk | head -n1)
+          # Never accidentally bundle the full ~670 MB windows.w10p pack in CI APKs.
+          if unzip -l "$APK" | grep -iE '\.w10p$'; then echo "::error::full windows.w10p pack must not be in CI APK"; exit 1; fi
+          echo "APK=$PWD/$APK" >> "$GITHUB_ENV"
+
+      - name: Verify
+        env:
+          IMAGE_REPO: ${{ steps.image.outputs.image_repo }}
+          IMAGE_TAG: ${{ steps.image.outputs.image_tag }}
+          IMAGE_ASSET: windows.w10p
+        run: |
+          set -euo pipefail
+          # The build-tools this workflow installs, so that the check does not depend on which ones the image ships.
+          BUILD_TOOLS="$ANDROID_HOME/build-tools/36.0.0"
+          [ -x "$BUILD_TOOLS/apksigner" ] || BUILD_TOOLS="$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -n 1)"
+          echo "build-tools: $BUILD_TOOLS"
+          echo "=== baked image settings"
+          grep -hE 'IMAGE_(REPO|TAG|ASSET)' app/build/generated/source/buildConfig/debug/run/w10m/app/BuildConfig.java
+          URL="https://github.com/${IMAGE_REPO}/releases/download/${IMAGE_TAG}/${IMAGE_ASSET}"
+          CODE="$(curl -sIL -o /dev/null -w '%{http_code}' "$URL")"
+          echo "image: $URL -> HTTP $CODE"
+          [[ "$CODE" == 200 ]] || { echo "::error::this APK would ask for $URL, which answers HTTP $CODE"; exit 1; }
+          "$BUILD_TOOLS/apksigner" version
+          mkdir -p out
+          NAME="WinDroid-debug-$(git rev-parse --short HEAD)"
+          cp "$APK" "out/$NAME.apk"
+          BADGING="$("$BUILD_TOOLS/aapt2" dump badging "out/$NAME.apk")"
+          printf '%s\n' "$BADGING" | sed -n '1,4p'
+          # Printed whole, so that a build whose signature is refused says why in the log.
+          CERTS="$("$BUILD_TOOLS/apksigner" verify --print-certs "out/$NAME.apk" 2>&1)"
+          printf '%s\n' "$CERTS"
+          SIGNER="$(printf '%s\n' "$CERTS" | sed -n 's/^Signer #1 certificate SHA-256 digest: //p')"
+          [ -n "$SIGNER" ] || { echo "::error::out/$NAME.apk is not signed"; exit 1; }
+          (cd out && sha256sum "$NAME.apk" | tee "$NAME.apk.sha256" && ls -l)
+          {
+            echo "### Debug APK"
+            echo ""
+            echo "- artifact: \`$NAME.apk\`"
+            echo "- $(printf '%s\n' "$BADGING" | sed -n 's/^package: //p' | head -n1)"
+            echo "- certificate SHA-256: \`$SIGNER\` (the debug key of the runner, not the project's)"
+          } >> "$GITHUB_STEP_SUMMARY"
+          echo "NAME=$NAME" >> "$GITHUB_ENV"
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ${{ env.NAME }}
+          path: out/
+          if-no-files-found: error

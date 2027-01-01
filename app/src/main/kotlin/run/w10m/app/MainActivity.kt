@@ -126,6 +126,7 @@ class MainActivity : Activity() {
         session.microphone.onAsk = ::askForMicrophone
         session.wifi.onAsk = ::askForNames
         session.wifi.onPanel = ::openNetworks
+        session.cellular.onPanel = { openNetworks() }
         session.openAndroidApp = ::openAndroidApp
         applyDisplayRefreshRate()
         updateFpsHud()
@@ -310,6 +311,10 @@ class MainActivity : Activity() {
         super.onResume()
         resumed = true
         session.wifi.returned()
+        session.cellular.refresh()
+        askForPhoneState()
+        askForSms()
+        askForCalls()
         applyDisplayRefreshRate()
         updateFpsHud()
         guide.look()
@@ -398,6 +403,49 @@ class MainActivity : Activity() {
     private var askedAt = 0L
     private var blocked: Dialog? = null
 
+    /** The cellular bridge needs this runtime permission to enumerate physical SIM subscriptions. */
+    private fun askForPhoneState() {
+        if (session.cellular.hasPermission() || asks || !resumed) return
+        val prefs = getPreferences(MODE_PRIVATE)
+        if (prefs.getBoolean("phone_state_permission_asked", false)) return
+        asks = true
+        prefs.edit().putBoolean("phone_state_permission_asked", true).apply()
+        askedAt = SystemClock.uptimeMillis()
+        requestPermissions(arrayOf(Manifest.permission.READ_PHONE_STATE), PHONE_STATE)
+    }
+
+    /**
+     * A call placed in Windows goes to Android's Telecom, so the app needs CALL_PHONE to place it and
+     * ANSWER_PHONE_CALLS to take or end one. Asked once, as the phone state's is: a refusal is the user's answer, and
+     * Windows is told the call did not happen rather than shown one that did.
+     */
+    private fun askForCalls() {
+        if (asks || !resumed) return
+        val missing = arrayOf(Manifest.permission.CALL_PHONE, Manifest.permission.ANSWER_PHONE_CALLS)
+            .filter { checkSelfPermission(it) != PackageManager.PERMISSION_GRANTED }
+        if (missing.isEmpty()) return
+        val prefs = getPreferences(MODE_PRIVATE)
+        if (prefs.getBoolean("calls_permission_asked", false)) return
+        asks = true
+        prefs.edit().putBoolean("calls_permission_asked", true).apply()
+        askedAt = SystemClock.uptimeMillis()
+        requestPermissions(missing.toTypedArray(), CALLS)
+    }
+
+    /**
+     * SMS needs two runtime permissions: one to hear a message arrive, one to send what Windows asks for. Asked once, as
+     * the phone state's is: a refusal is the user's answer, and the message page says where to change it.
+     */
+    private fun askForSms() {
+        if (session.sms.hasPermissions() || asks || !resumed) return
+        val prefs = getPreferences(MODE_PRIVATE)
+        if (prefs.getBoolean("sms_permission_asked", false)) return
+        asks = true
+        prefs.edit().putBoolean("sms_permission_asked", true).apply()
+        askedAt = SystemClock.uptimeMillis()
+        requestPermissions(arrayOf(Manifest.permission.RECEIVE_SMS, Manifest.permission.SEND_SMS), SMS)
+    }
+
     private fun askForCamera() {
         if (!session.camera.asking || asks || !resumed) return
         asks = true
@@ -433,6 +481,33 @@ class MainActivity : Activity() {
     override fun onRequestPermissionsResult(code: Int, permissions: Array<String>, results: IntArray) {
         super.onRequestPermissionsResult(code, permissions, results)
         when (code) {
+            PHONE_STATE -> {
+                asks = false
+                session.cellular.refresh()
+                askForSms()
+                askForCamera()
+                askForMicrophone()
+                askForNames()
+            }
+            SMS -> {
+                asks = false
+                if (results.isEmpty()) return
+                val refused = permissions.filterIndexed { i, _ -> results.getOrNull(i) != PackageManager.PERMISSION_GRANTED }
+                if (refused.isNotEmpty() && refused.all { unasked(it) }) onlySettingsHelp(R.string.sms_blocked, R.string.sms_blocked_how)
+                askForCalls()
+                askForCamera()
+                askForMicrophone()
+                askForNames()
+            }
+            CALLS -> {
+                asks = false
+                if (results.isEmpty()) return
+                val refused = permissions.filterIndexed { i, _ -> results.getOrNull(i) != PackageManager.PERMISSION_GRANTED }
+                if (refused.isNotEmpty() && refused.all { unasked(it) }) onlySettingsHelp(R.string.calls_blocked, R.string.calls_blocked_how)
+                askForCamera()
+                askForMicrophone()
+                askForNames()
+            }
             CAMERA -> {
                 asks = false
                 // Without a result Android has not shown the question, as another one was there.
@@ -513,6 +588,7 @@ class MainActivity : Activity() {
             session.microphone.onAsk = {}
             session.wifi.onAsk = {}
             session.wifi.onPanel = { false }
+            session.cellular.onPanel = {}
             session.openAndroidApp = {}
             session.onNewFrame = { _, _ -> }
         }
@@ -623,6 +699,15 @@ class MainActivity : Activity() {
     private companion object {
         /** The number of the question for the camera; 1 is the one for notifications. */
         const val CAMERA = 2
+
+        /** Android permission needed to enumerate the phone's real SIM subscriptions. */
+        const val PHONE_STATE = 6
+
+        /** The two Android permissions that let Windows receive and send messages. */
+        const val SMS = 7
+
+        /** The two Android permissions that let a call be placed, taken and ended from Windows. */
+        const val CALLS = 8
 
         /** The one for the names of Wi-Fi networks. */
         const val NAMES = 3
