@@ -50,7 +50,7 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v7
-      - name: Bridge codecs (kernel: SMS PDUs and call lines)
+      - name: Bridge codecs (kernel SMS PDUs and call lines)
         run: kernel/tests/host/run.sh
 
   sources:
