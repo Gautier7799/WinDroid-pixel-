@@ -470,7 +470,7 @@ class Cellular(private val context: Context) {
         val permitted = hasPermission()
         val dataUp = cellNetwork != null || isActiveDefaultCellular()
         val base = telephony
-        val simState = runCatching { base?.getSimState(slot) ?: TelephonyManager.SIM_STATE_UNKNOWN }
+        val simState = runCatching { base?.getSimState(Sims.androidSlot(context, slot)) ?: TelephonyManager.SIM_STATE_UNKNOWN }
             .getOrDefault(TelephonyManager.SIM_STATE_UNKNOWN)
         // NOT_READY, CARD_IO_ERROR, CARD_RESTRICTED and PERM_DISABLED describe an inserted card
         // whose app/service is not usable yet; they must not be collapsed into "No SIM" in Windows.

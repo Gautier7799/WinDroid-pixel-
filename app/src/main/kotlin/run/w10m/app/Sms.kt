@@ -81,7 +81,7 @@ class Sms(private val context: Context) {
     fun onReceive(intent: Intent) {
         val messages = runCatching { Telephony.Sms.Intents.getMessagesFromIntent(intent) }.getOrNull() ?: return
         val subId = subscriptionOf(intent)
-        val slot = Sims.slotForSubscription(subId).let { if (it < 0) 0 else it }
+        val slot = Sims.slotForSubscription(context, subId).let { if (it < 0) 0 else it }
         var taken = 0
         for (m in messages) {
             val pdu = runCatching { m.getPdu() }.getOrNull() ?: continue

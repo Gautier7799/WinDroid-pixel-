@@ -131,8 +131,16 @@ jobs:
 
       - name: App (debug)
         run: |
+          # On this branch the APK is a second app, installed beside WinDroid without touching it. The shortcuts name
+          # their package in full, and the name tells the two apart.
+          if [ "$GITHUB_REF_NAME" = work/sim2-slot-fix ]; then
+            SUFFIX=.simtest
+            sed -i 's/android:targetPackage="run\.w10m\.app"/android:targetPackage="run.w10m.app.simtest"/' app/src/main/res/xml/shortcuts.xml
+            sed -i 's/>WinDroid<\/string>/>WinDroid SIM<\/string>/' app/src/main/res/values/strings.xml
+          fi
           cd app
           ./gradlew --no-daemon assembleDebug \
+            ${SUFFIX:+-Pw10m.suffix=$SUFFIX} \
             -Pw10m.pack= \
             -Pw10m.imageRepo="${{ steps.image.outputs.image_repo }}" \
             -Pw10m.imageTag="${{ steps.image.outputs.image_tag }}" \
