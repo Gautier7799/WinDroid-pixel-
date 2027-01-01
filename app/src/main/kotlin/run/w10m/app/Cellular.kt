@@ -365,12 +365,17 @@ class Cellular(private val context: Context) {
         val base = telephony
         val simState = runCatching { base?.getSimState(slot) ?: TelephonyManager.SIM_STATE_UNKNOWN }
             .getOrDefault(TelephonyManager.SIM_STATE_UNKNOWN)
-        // A card that is here but asks for its PIN, or is locked to a network, is a card: Windows shows it as such
-        // instead of "No SIM". Only ABSENT, NOT_READY and UNKNOWN mean that nothing is in the slot.
+        // NOT_READY, CARD_IO_ERROR, CARD_RESTRICTED and PERM_DISABLED describe an inserted card
+        // whose app/service is not usable yet; they must not be collapsed into "No SIM" in Windows.
+        // UNKNOWN remains unknown until SubscriptionManager or a later SIM-state callback resolves it.
         val cardPresent = simState == TelephonyManager.SIM_STATE_READY ||
             simState == TelephonyManager.SIM_STATE_PIN_REQUIRED ||
             simState == TelephonyManager.SIM_STATE_PUK_REQUIRED ||
-            simState == TelephonyManager.SIM_STATE_NETWORK_LOCKED
+            simState == TelephonyManager.SIM_STATE_NETWORK_LOCKED ||
+            simState == TelephonyManager.SIM_STATE_NOT_READY ||
+            simState == TelephonyManager.SIM_STATE_CARD_IO_ERROR ||
+            simState == TelephonyManager.SIM_STATE_CARD_RESTRICTED ||
+            simState == TelephonyManager.SIM_STATE_PERM_DISABLED
 
         if (permitted && base != null) {
             val subId = subscriptionIdForSlot(slot)
