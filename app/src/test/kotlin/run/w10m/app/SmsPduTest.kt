@@ -78,4 +78,57 @@ class SmsPduTest {
         assertEquals("+13143610098", m.address)
         assertEquals("How are you?", m.text)
     }
+
+    @Test
+    fun `a message in Arabic that came in two parts is read in both`() {
+        val one = SmsPdu.decode(bytes("07911326040000F0440C919471010000100008208062917314081605000333020106450631062D06280627002006280643"))!!
+        val two = SmsPdu.decode(bytes("07911326040000F0440C91947101000010000820806291731408180500033302020641064A0020062706440639062706440645"))!!
+        assertEquals("مرحبا بك", one.text)
+        assertEquals("في العالم", two.text)
+        assertEquals(51, one.ref)
+        assertEquals(2, one.total)
+        assertEquals(1, one.seq)
+        assertEquals(2, two.seq)
+        assertEquals("ucs2", one.encoding)
+    }
+
+    @Test
+    fun `the characters of the second alphabet are read as themselves`() {
+        val m = SmsPdu.decode(bytes("07911326040000F0040C919471010000100000208062917314080AB54D19B441BDD79B14"))!!
+        assertEquals("5€ {ok}", m.text)
+        assertEquals("gsm7", m.encoding)
+    }
+
+    @Test
+    fun `a message of raw data keeps its bytes and says so`() {
+        val m = SmsPdu.decode(bytes("07911326040000F0040C9194710100001000042080629173140802C0FF"))!!
+        assertEquals("Àÿ", m.text)
+        assertEquals("8bit", m.encoding)
+    }
+
+    @Test
+    fun `a sender can be a name instead of a number`() {
+        val m = SmsPdu.decode(bytes("07911326040000F00408D0D637396C7EBBCB00002080629173140802C834"))!!
+        assertEquals("Vodafone", m.address)
+        assertEquals("Hi", m.text)
+    }
+
+    @Test
+    fun `a submit that carries its own validity period is read`() {
+        val m = SmsPdu.decode(bytes("11000C919471010000100000AAC8329BFD06"), withSmsc = false)!!
+        assertEquals("+491710000001", m.address)
+        assertEquals("Hello", m.text)
+        assertEquals(0, m.ref)
+    }
+
+    @Test
+    fun `the reference of the message a report is about is read from the report`() {
+        val report = bytes("00062A0C91947101000010208062917314082080629173140800")
+        assertEquals(42, SmsPdu.statusReference(report))
+        assertNull("a report is not a submit", SmsPdu.submitReference(report))
+
+        val submit = bytes("01000C91947101000010000008C834888E2ECBCB")
+        assertEquals(0, SmsPdu.submitReference(submit))
+        assertNull("a submit is not a report", SmsPdu.statusReference(submit))
+    }
 }

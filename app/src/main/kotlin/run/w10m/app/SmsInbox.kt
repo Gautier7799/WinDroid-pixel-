@@ -47,9 +47,25 @@ class SmsInbox(private val store: SmsStore, private val clock: () -> Long = Syst
         load(store.load())
     }
 
-    /** The group a part belongs to: a long message shares its sender, its reference and its time. */
+    /**
+     * The group a part belongs to: a long message shares its sender, its reference and its length. The time is not part
+     * of it, because the parts of one message can arrive minutes apart; a group whose parts stopped arriving is dropped
+     * instead, so that a reference used again later does not join an older message.
+     */
     private fun groupKey(p: Part): String =
-        if (p.ref == null || p.total == null) "" else "${p.slot}|${p.address}|${p.timestampMs / 60_000}|${p.ref}|${p.total}"
+        if (p.ref == null || p.total == null) "" else "${p.slot}|${p.address}|${p.ref}|${p.total}"
+
+    /** The last time a part of this group arrived, and how long parts may keep arriving before it is given up. */
+    private val groupAge = HashMap<String, Long>()
+    private val groupLifeMs = 30 * 60 * 1000L
+
+    private fun pruneStale(now: Long) {
+        val old = groupAge.filterValues { now - it > groupLifeMs }.keys.toList()
+        for (g in old) {
+            groupAge.remove(g)
+            parts.remove(g)
+        }
+    }
 
     /** What adding a part did: whether it was new, and the whole message when this part completed one. */
     data class Result(val accepted: Boolean, val complete: Complete? = null)
@@ -69,6 +85,8 @@ class SmsInbox(private val store: SmsStore, private val clock: () -> Long = Syst
             persist()
             return Result(true, done)
         }
+        pruneStale(part.timestampMs)
+        groupAge[group] = part.timestampMs
         val list = parts.getOrPut(group) { ArrayList() }
         if (list.any { it.seq == part.seq }) {
             persist()
@@ -88,10 +106,12 @@ class SmsInbox(private val store: SmsStore, private val clock: () -> Long = Syst
             val done = Complete(first.slot, first.address, text, first.timestampMs, key)
             ready.add(done)
             parts.remove(group)
+            groupAge.remove(group)
             persist()
             return Result(true, done)
         }
         parts.remove(group)
+        groupAge.remove(group)
         persist()
         return Result(true)
     }
@@ -146,7 +166,9 @@ class SmsInbox(private val store: SmsStore, private val clock: () -> Long = Syst
                         seq = f[7].toIntOrNull()?.takeIf { it >= 0 },
                         encoding = unesc(f[8]),
                     )
-                    parts.getOrPut(unesc(f[1])) { ArrayList() }.add(p)
+                    val group = unesc(f[1])
+                    parts.getOrPut(group) { ArrayList() }.add(p)
+                    if (p.timestampMs > (groupAge[group] ?: 0L)) groupAge[group] = p.timestampMs
                 }
                 "r" -> if (f.size >= 7) {
                     ready.add(

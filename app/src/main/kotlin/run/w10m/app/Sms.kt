@@ -39,6 +39,10 @@ class Sms(private val context: Context) {
     /** The parts of a long message that Windows asked to send, until the last one is here. */
     private class Group(val slot: Int, val total: Int, val parts: MutableMap<Int, Request> = LinkedHashMap())
 
+    /** Both permissions this bridge needs: one to hear a message arrive, one to send what Windows asks for. */
+    fun hasPermissions(): Boolean =
+        hasPermission(android.Manifest.permission.RECEIVE_SMS) && hasPermission(android.Manifest.permission.SEND_SMS)
+
     fun begin(tell: (String) -> Unit) {
         this.tell = tell
         SmsRelay.current = this
@@ -154,18 +158,17 @@ class Sms(private val context: Context) {
         val first = requests.first()
         val slot = first.slot
         val address = first.message.address
-        if (!hasPermission(android.Manifest.permission.SEND_SMS)) {
-            requests.forEach { refuse(it.id, "no permission to send SMS") }
-            return
-        }
         val subId = Sims.subscriptionForSlot(context, slot)
-        if (!SubscriptionManager.isValidSubscriptionId(subId)) {
-            requests.forEach { refuse(it.id, "no SIM in slot ${slot + 1}") }
-            return
+        val valid = SubscriptionManager.isValidSubscriptionId(subId)
+        val manager = if (valid) runCatching { base().createForSubscriptionId(subId) }.getOrNull() else null
+        val why = when (SmsRules.check(hasPermission(android.Manifest.permission.SEND_SMS), valid, manager != null)) {
+            SmsRules.Stop.NoPermission -> "no permission to send SMS"
+            SmsRules.Stop.NoSim -> "no SIM in slot ${slot + 1}"
+            SmsRules.Stop.NoManager -> "no SMS manager for subscription $subId"
+            SmsRules.Stop.None -> null
         }
-        val manager = runCatching { base().createForSubscriptionId(subId) }.getOrNull()
-        if (manager == null) {
-            requests.forEach { refuse(it.id, "no SMS manager for subscription $subId") }
+        if (why != null || manager == null) {
+            requests.forEach { refuse(it.id, why ?: "no SMS manager for subscription $subId") }
             return
         }
         val sent = requests.map { intentFor(ACTION_SENT, it.id) }
@@ -203,18 +206,31 @@ class Sms(private val context: Context) {
             ACTION_SENT -> {
                 waiting.remove(id)
                 if (code == Activity.RESULT_OK) {
-                    val ref = reference++
+                    // The reference the PDU Android sent carries, so that Windows' send status names the message the
+                    // network saw rather than a number counted here.
+                    val ref = pduReference(intent, submit = true) ?: reference++
                     tell?.invoke("C sms result $id ok $ref 0")
-                    Log.i(TAG, "sent $id to ${request.message.address} on slot ${request.slot + 1}")
+                    Log.i(TAG, "sent $id to ${request.message.address} on slot ${request.slot + 1} ref=$ref")
                 } else {
                     fail(id, errorCode(intent), "Android refused the message")
                 }
             }
             ACTION_DELIVERED -> {
-                // A delivery report is a second, later answer; Windows keeps the reference it was given.
-                Log.i(TAG, "delivery of $id: ${if (code == Activity.RESULT_OK) "reached the phone" else "failed ($code)"}")
+                // A delivery report is a second, later answer from the network, about a message that may already have
+                // been reported as sent: it is passed on as a report, never as another "sent".
+                val ref = pduReference(intent, submit = false) ?: 0
+                val ok = code == Activity.RESULT_OK
+                tell?.invoke("C sms delivered $ref ${if (ok) "ok" else "fail"}")
+                Log.i(TAG, "delivery of $id ref=$ref ${if (ok) "reached the phone" else "failed ($code)"}")
             }
         }
+    }
+
+    /** The message reference of the PDU Android reports on: a submit's, or a status report's. */
+    private fun pduReference(intent: Intent, submit: Boolean): Int? {
+        val pdus = intent.extras?.get("pdus") as? Array<*> ?: return null
+        val pdu = pdus.firstOrNull() as? ByteArray ?: return null
+        return if (submit) SmsPdu.submitReference(pdu) else SmsPdu.statusReference(pdu)
     }
 
     private fun errorCode(intent: Intent): Int =

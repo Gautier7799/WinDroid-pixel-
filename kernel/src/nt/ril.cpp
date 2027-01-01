@@ -562,12 +562,12 @@ NTSTATUS ril_write(Call& c, const std::shared_ptr<File>& f, u64 buf, u32 len) {
                 u32 dwUnblockAttemptsLeft;
             } ls = {
                 28u,
-                0x0Fu,  // UICCLOCK | LOCKSTATE | VERIFYATTEMPTSLEFT | UNBLOCKATTEMPTSLEFT
+                0x03u,  // UICCLOCK | LOCKSTATE: the attempts are left out, because Android counts them itself
                 p0,
                 p1,
-                0u,     // RIL_UICCLOCKSTATE_NONE (PIN disabled/unlocked; verifying live)
-                3u,
-                10u,
+                0u,     // RIL_UICCLOCKSTATE_NONE: the PIN, if the card has one, is entered on the phone, not in Windows
+                0u,
+                0u,
             };
             static_assert(sizeof(ls) == 0x1C);
             PN_INFO("[ril] cmd=21 hApp=0x%x key=%u -> dwLockState=%u", p0, p1, ls.dwLockState);

@@ -42,6 +42,24 @@ object SmsPdu {
         return decode(pdu, withSmsc = false) ?: withSmsc
     }
 
+    /**
+     * The message reference of an SMS-SUBMIT, as Android reports one after sending it, or null if the PDU is not a
+     * submit. The SMSC in front is recognised by the octet it is followed by, since Android includes it only sometimes.
+     */
+    fun submitReference(pdu: ByteArray): Int? = referenceOf(pdu, 1)
+
+    /** The message reference a status report answers, or null if the PDU is not one. */
+    fun statusReference(pdu: ByteArray): Int? = referenceOf(pdu, 2)
+
+    private fun referenceOf(pdu: ByteArray, mti: Int): Int? {
+        if (pdu.size < 2) return null
+        val afterSmsc = 1 + (pdu[0].toInt() and 0xFF)
+        for (start in intArrayOf(0, afterSmsc)) {
+            if (start + 1 < pdu.size && (pdu[start].toInt() and 0x03) == mti) return pdu[start + 1].toInt() and 0xFF
+        }
+        return null
+    }
+
     /** Decodes a PDU as Android reports it: with the SMSC in front unless [withSmsc] says otherwise. */
     fun decode(pdu: ByteArray, withSmsc: Boolean = true): Message? = runCatching {
         var i = 0
@@ -116,14 +134,13 @@ object SmsPdu {
         val digits = p[at].toInt() and 0xFF
         if (at + 1 >= p.size) return null
         val toa = p[at + 1].toInt() and 0xFF
-        val bytes = (digits + 1) / 2
-        if (at + 2 + bytes > p.size) return null
         val ton = (toa shr 4) and 0x07
+        // A number counts digits, two to an octet; a sender's name counts 7-bit characters, packed whole octets.
+        val bytes = if (ton == 5) (digits * 7 + 7) / 8 else (digits + 1) / 2
+        if (at + 2 + bytes > p.size) return null
         val sb = StringBuilder()
         if (ton == 5) {
-            // Alphanumeric: the "digits" are 7-bit characters, padded to whole octets.
-            val raw = p.copyOfRange(at + 2, at + 2 + bytes)
-            sb.append(unpack7(raw, 0, digits * 4 / 7))
+            sb.append(unpack7(p.copyOfRange(at + 2, at + 2 + bytes), 0, digits))
         } else {
             // Two digits to an octet, the lower one first; 0xF is the filler after the last digit, not a digit.
             outer@ for (k in 0 until bytes) {

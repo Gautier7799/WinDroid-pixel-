@@ -112,6 +112,10 @@ constexpr u32 kWwanRegModeAuto         = 1u;
 constexpr u32 kWwanPacketAttached      = 2u;
 constexpr u32 kWwanPacketDetached      = 4u;
 constexpr u32 kWwanSmsFormatPdu        = 1u;
+// WWAN_SMS_CAPS, WDK wwan.h: what this modem does with messages. PDU only, both ways: Windows builds and reads the
+// TPDUs and the app carries them, so neither text mode nor CDMA is claimed.
+constexpr u32 kWwanSmsCapsPduSend      = 0x00000001u;
+constexpr u32 kWwanSmsCapsPduReceive   = 0x00000004u;
 
 // Standard WDK wwan.h string lengths.
 constexpr size_t kCustomDataClassLen = 12;
@@ -269,7 +273,7 @@ std::vector<u8> build_device_caps_payload(size_t /*slot*/) {
     append_u32(p, 0x0000003Eu);  // GSM band classes
     append_u32(p, 0u);           // CDMA band classes
     append_wstr(p, kCustomBandClassLen, "");
-    append_u32(p, 0u);  // SMS capabilities: no Android SMS transport is connected
+    append_u32(p, kWwanSmsCapsPduSend | kWwanSmsCapsPduReceive);  // SMS capabilities
     append_u32(p, kWwanCtrlCapsRegManual | kWwanCtrlCapsHwRadioSw);
     append_wstr(p, kDeviceIdLen, "");  // Android does not expose IMEI to this app
     append_wstr(p, kManufacturerLen, "WinDroid");
@@ -379,22 +383,6 @@ std::vector<u8> build_home_provider_payload(const CellularState& cs) {
     return p;
 }
 
-std::vector<u8> build_sms_config_payload() {
-    // Verified against wwansvc 0x1800a3458 (strncmp ScAddress at +0x00, u32 SmsFormat at +0x10,
-    // u32 ulMaxMessageIndex at +0x14; 0x18 = 24 B body).
-    std::vector<u8> p;
-    append_ndis_header(p, 0x80, 1, 0);
-    append_u32(p, 0);
-    // No Android SMS transport/SMSC is connected yet. Advertise no stored messages
-    // and never expose a fabricated carrier SMSC.
-    char sc[16]{};
-    p.insert(p.end(), reinterpret_cast<const u8*>(sc), reinterpret_cast<const u8*>(sc) + sizeof(sc));
-    append_u32(p, kWwanSmsFormatPdu);
-    append_u32(p, 0u);
-    patch_ndis_size(p);
-    return p;
-}
-
 std::vector<u8> build_sms_status_payload() {
     std::vector<u8> p;
     append_ndis_header(p, 0x80, 1, 0);
@@ -493,6 +481,10 @@ struct SmsStore {
     };
     std::map<u32, Pending> pending;
     u32 next_id = 1;
+    // Delivery reports from the network, by message reference. Windows' SMS interfaces carry the send result
+    // (NDIS_WWAN_SMS_SEND_STATUS) but this driver has no verified shape for a report of its own, so a report is kept
+    // here and logged: it is never turned into a "sent" that the network did not confirm.
+    std::map<u32, bool> delivered;
 };
 
 SmsStore& sms_store() {
@@ -740,6 +732,20 @@ bool wwan_sms_line(const char* text) {
                                               ok ? sms::kWwanStatusSuccess : sms::kWwanStatusSmsOperationNotSupported);
         enqueue_indication(sms::kStatusSend, p.req_id, payload, p.iface);
         PN_INFO("[wwan] SMS send #%u %s", id, ok ? "accepted by Android" : "failed");
+        return true;
+    }
+    if (std::strncmp(text, "sms delivered ", 14) == 0) {
+        unsigned ref = 0;
+        char outcome[8] = {};
+        if (std::sscanf(text + 14, "%u %7s", &ref, outcome) != 2) return false;
+        const bool ok = std::strcmp(outcome, "ok") == 0;
+        {
+            SmsStore& st = sms_store();
+            std::lock_guard lk(st.mu);
+            st.delivered[ref] = ok;
+            if (st.delivered.size() > kMaxSmsRecords) st.delivered.erase(st.delivered.begin());
+        }
+        PN_INFO("[wwan] SMS delivery report ref=%u %s", ref, ok ? "delivered" : "not delivered");
         return true;
     }
     return false;

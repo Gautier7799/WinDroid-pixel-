@@ -106,4 +106,32 @@ class SmsInboxTest {
         assertNotNull(b)
         assertEquals(2, inbox.pending().size)
     }
+
+    @Test
+    fun `a long message in Arabic is put together in the order it was sent`() {
+        val inbox = SmsInbox(Memory())
+        val second = inbox.add(part("في العالم", ref = 51, total = 2, seq = 2))
+        assertNull(second.complete)
+        val first = inbox.add(part("مرحبا بك", ref = 51, total = 2, seq = 1))
+        assertEquals("مرحبا بكفي العالم", first.complete!!.text)
+        assertEquals(1, inbox.pending().size)
+    }
+
+    @Test
+    fun `parts of one message that arrive minutes apart still belong together`() {
+        val inbox = SmsInbox(Memory())
+        inbox.add(part("Hello ", ts = 1_700_000_010_000L, ref = 5, total = 2, seq = 1))
+        val done = inbox.add(part("world", ts = 1_700_000_170_000L, ref = 5, total = 2, seq = 2)).complete
+        assertEquals("Hello world", done!!.text)
+    }
+
+    @Test
+    fun `a reference used again later does not join an older message`() {
+        val inbox = SmsInbox(Memory())
+        val old = 1_700_000_000_000L
+        inbox.add(part("old one", ts = old, ref = 9, total = 2, seq = 1))
+        val fresh = inbox.add(part("new one", ts = old + 2 * 60 * 60 * 1000L, ref = 9, total = 2, seq = 2))
+        assertNull("a part two hours older belongs to another message", fresh.complete)
+        assertEquals(1, inbox.waitingParts())
+    }
 }

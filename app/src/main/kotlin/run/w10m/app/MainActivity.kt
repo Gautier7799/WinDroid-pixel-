@@ -313,6 +313,7 @@ class MainActivity : Activity() {
         session.wifi.returned()
         session.cellular.refresh()
         askForPhoneState()
+        askForSms()
         applyDisplayRefreshRate()
         updateFpsHud()
         guide.look()
@@ -412,6 +413,20 @@ class MainActivity : Activity() {
         requestPermissions(arrayOf(Manifest.permission.READ_PHONE_STATE), PHONE_STATE)
     }
 
+    /**
+     * SMS needs two runtime permissions: one to hear a message arrive, one to send what Windows asks for. Asked once, as
+     * the phone state's is: a refusal is the user's answer, and the message page says where to change it.
+     */
+    private fun askForSms() {
+        if (session.sms.hasPermissions() || asks || !resumed) return
+        val prefs = getPreferences(MODE_PRIVATE)
+        if (prefs.getBoolean("sms_permission_asked", false)) return
+        asks = true
+        prefs.edit().putBoolean("sms_permission_asked", true).apply()
+        askedAt = SystemClock.uptimeMillis()
+        requestPermissions(arrayOf(Manifest.permission.RECEIVE_SMS, Manifest.permission.SEND_SMS), SMS)
+    }
+
     private fun askForCamera() {
         if (!session.camera.asking || asks || !resumed) return
         asks = true
@@ -450,6 +465,16 @@ class MainActivity : Activity() {
             PHONE_STATE -> {
                 asks = false
                 session.cellular.refresh()
+                askForSms()
+                askForCamera()
+                askForMicrophone()
+                askForNames()
+            }
+            SMS -> {
+                asks = false
+                if (results.isEmpty()) return
+                val refused = permissions.filterIndexed { i, _ -> results.getOrNull(i) != PackageManager.PERMISSION_GRANTED }
+                if (refused.isNotEmpty() && refused.all { unasked(it) }) onlySettingsHelp(R.string.sms_blocked, R.string.sms_blocked_how)
                 askForCamera()
                 askForMicrophone()
                 askForNames()
@@ -648,6 +673,9 @@ class MainActivity : Activity() {
 
         /** Android permission needed to enumerate the phone's real SIM subscriptions. */
         const val PHONE_STATE = 6
+
+        /** The two Android permissions that let Windows receive and send messages. */
+        const val SMS = 7
 
         /** The one for the names of Wi-Fi networks. */
         const val NAMES = 3

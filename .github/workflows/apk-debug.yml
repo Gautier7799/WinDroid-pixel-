@@ -126,7 +126,7 @@ jobs:
           RAN=$(grep -h -o 'tests="[0-9]*"' "$RESULTS"/*.xml | grep -o '[0-9]*' | awk '{n+=$1} END {print n+0}')
           FAILED=$(grep -h -o 'failures="[0-9]*"' "$RESULTS"/*.xml | grep -o '[0-9]*' | awk '{n+=$1} END {print n+0}')
           echo "unit tests: $RAN run, $FAILED failed"
-          [ "$RAN" -ge 10 ] || { echo "::error::only $RAN unit test(s) ran"; exit 1; }
+          [ "$RAN" -ge 20 ] || { echo "::error::only $RAN unit test(s) ran"; exit 1; }
           [ "$FAILED" -eq 0 ] || { echo "::error::$FAILED unit test(s) failed"; exit 1; }
 
       - name: App (debug)
