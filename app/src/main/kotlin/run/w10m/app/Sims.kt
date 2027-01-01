@@ -30,6 +30,26 @@ object Sims {
         }
     }.getOrDefault(SubscriptionManager.INVALID_SUBSCRIPTION_ID)
 
+    /** The slot whose SIM is in a call, or 0 when Android says none is: Windows numbers the call's executor by it. */
+    fun slotInCall(context: Context): Int {
+        val tm = telephony(context) ?: return 0
+        val slot = runCatching {
+            (0 until MAX).firstOrNull { slot ->
+                val subId = subscriptionForSlot(context, slot)
+                SubscriptionManager.isValidSubscriptionId(subId) &&
+                    callState(tm, subId) != TelephonyManager.CALL_STATE_IDLE
+            }
+        }.getOrNull()
+        return slot ?: 0
+    }
+
+    private fun callState(tm: TelephonyManager, subId: Int): Int =
+        if (Build.VERSION.SDK_INT >= 33) {
+            tm.getCallStateForSubscription(subId)
+        } else {
+            tm.createForSubscriptionId(subId).callState
+        }
+
     /** The slot a subscription is in, or -1 when Android does not know it. */
     fun slotForSubscription(subId: Int): Int = runCatching {
         if (SubscriptionManager.isValidSubscriptionId(subId)) SubscriptionManager.getSlotIndex(subId) else -1

@@ -210,10 +210,13 @@ class Cellular(private val context: Context) {
         }
     }
 
-    /** Android's Telecom reports one state for the phone: ringing, off the hook, or no call. */
+    /**
+     * Android's Telecom reports one state for the phone: ringing, off the hook, or no call. The slot is the SIM the
+     * call is on, so that a second SIM's call is not shown on the first; with no call, both are idle and slot 0 stands.
+     */
     private val callListener = object : TelephonyCallback(), TelephonyCallback.CallStateListener {
         override fun onCallStateChanged(state: Int) {
-            tell?.invoke(CallLines.stateLine(0, state))
+            tell?.invoke(CallLines.stateLine(Sims.slotInCall(context), state))
         }
     }
 
