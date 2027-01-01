@@ -2,13 +2,17 @@ package run.w10m.app
 
 import android.Manifest
 import android.content.Context
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.ConnectivityManager
+import android.net.Uri
 import android.net.Network
 import android.net.NetworkCapabilities
 import android.net.NetworkRequest
 import android.os.Build
 import android.os.Handler
+import android.util.Log
+import android.telecom.TelecomManager
 import android.telephony.AccessNetworkConstants
 import android.telephony.CellIdentityGsm
 import android.telephony.CellIdentityLte
@@ -162,6 +166,7 @@ class Cellular(private val context: Context) {
         listenNetwork()
         refreshSlots()
         sendRaw("C toggle ${if (enabled) 1 else 0}")
+        runCatching { telephony?.registerTelephonyCallback(main::post, callListener) }
         publishAll()
     }
 
@@ -169,6 +174,7 @@ class Cellular(private val context: Context) {
         if (tell == null) return
         tell = null
         sendRaw = null
+        runCatching { telephony?.unregisterTelephonyCallback(callListener) }
         cellCallback?.let { runCatching { connectivity.unregisterNetworkCallback(it) } }
         cellCallback = null
         cellNetwork = null
@@ -190,8 +196,67 @@ class Cellular(private val context: Context) {
 
     /** Handles kernel-to-app cellular commands (e.g. `C panel`). */
     fun take(line: String) {
-        if (line == "C panel") main.post { onPanel() }
+        if (line == "C panel") {
+            main.post { onPanel() }
+            return
+        }
+        val request = CallLines.request(line) ?: return
+        main.post {
+            when (request.action) {
+                CallLines.Action.Dial -> placeCall(request.slot, request.token, request.number)
+                CallLines.Action.Answer -> answerCall(request.slot, request.token)
+                CallLines.Action.Hangup -> hangUpCall(request.slot, request.token)
+            }
+        }
     }
+
+    /** Android's Telecom reports one state for the phone: ringing, off the hook, or no call. */
+    private val callListener = object : TelephonyCallback(), TelephonyCallback.CallStateListener {
+        override fun onCallStateChanged(state: Int) {
+            tell?.invoke(CallLines.stateLine(0, state))
+        }
+    }
+
+    private fun report(slot: Int, token: Int, ok: Boolean) {
+        tell?.invoke(CallLines.result(slot, token, ok))
+    }
+
+    private fun placeCall(slot: Int, token: Int, number: String) {
+        val ok = CallLines.dialable(number)?.let { dialable ->
+            runCatching {
+                if (!granted(Manifest.permission.CALL_PHONE)) throw SecurityException("CALL_PHONE")
+                context.startActivity(
+                    Intent(Intent.ACTION_CALL, Uri.fromParts("tel", dialable, null))
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                )
+                true
+            }.getOrDefault(false)
+        } ?: false
+        if (!ok) {
+            val why = if (CallLines.dialable(number) == null) "no usable number" else "Android refused"
+            Log.w(TAG, "not dialling on slot ${slot + 1}: $why")
+        }
+        report(slot, token, ok)
+    }
+
+    private fun answerCall(slot: Int, token: Int) {
+        val ok = runCatching {
+            if (!granted(Manifest.permission.ANSWER_PHONE_CALLS)) throw SecurityException("ANSWER_PHONE_CALLS")
+            context.getSystemService(TelecomManager::class.java).acceptRingingCall()
+        }.isSuccess
+        report(slot, token, ok)
+    }
+
+    private fun hangUpCall(slot: Int, token: Int) {
+        val ok = runCatching {
+            if (!granted(Manifest.permission.ANSWER_PHONE_CALLS)) throw SecurityException("ANSWER_PHONE_CALLS")
+            context.getSystemService(TelecomManager::class.java).endCall()
+        }.isSuccess
+        report(slot, token, ok)
+    }
+
+    private fun granted(permission: String): Boolean =
+        context.checkSelfPermission(permission) == PackageManager.PERMISSION_GRANTED
 
     private fun listenNetwork() {
         cellCallback?.let { runCatching { connectivity.unregisterNetworkCallback(it) } }
@@ -535,6 +600,7 @@ class Cellular(private val context: Context) {
     private fun bit(yes: Boolean) = if (yes) 1 else 0
 
     companion object {
+        private const val TAG = "WinDroidCellular"
         private const val UNKNOWN_DBM = -999
         const val MAX_SIMS = 2
         const val TYPE_NONE = 0

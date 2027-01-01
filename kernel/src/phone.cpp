@@ -7,6 +7,8 @@
 
 #include "log.hpp"
 #include "nt/motion.hpp"
+#include "nt/call_lines.hpp"
+#include "nt/ril.hpp"
 #include "nt/wwan.hpp"
 #include "nt/power.hpp"
 #include "nt/wifi.hpp"
@@ -58,6 +60,16 @@ static bool cellular_line(const char* text) {
     Phone& p = phone();
     // SMS lines share the "C" prefix: `sms in ...` and `sms result ...` (nt/wwan.cpp).
     if (std::strncmp(text, "sms ", 4) == 0) return wwan_sms_line(text);
+    if (std::strncmp(text, "callres ", 8) == 0) {
+        call_lines::CallResult r;
+        if (call_lines::parse_call_result(text + 8, r)) ril_host_call_result(r.slot, r.token, r.ok);
+        return true;
+    }
+    if (std::strncmp(text, "call ", 5) == 0) {
+        u32 slot = 0, status = 0;
+        if (call_lines::parse_call_state(text + 5, slot, status)) ril_host_call_state(slot, status);
+        return true;
+    }
     if (std::strncmp(text, "toggle ", 7) == 0) {
         const bool on = text[7] != '0';
         const bool prev = p.cellular_os_enabled.exchange(on, std::memory_order_acq_rel);

@@ -314,6 +314,7 @@ class MainActivity : Activity() {
         session.cellular.refresh()
         askForPhoneState()
         askForSms()
+        askForCalls()
         applyDisplayRefreshRate()
         updateFpsHud()
         guide.look()
@@ -414,6 +415,24 @@ class MainActivity : Activity() {
     }
 
     /**
+     * A call placed in Windows goes to Android's Telecom, so the app needs CALL_PHONE to place it and
+     * ANSWER_PHONE_CALLS to take or end one. Asked once, as the phone state's is: a refusal is the user's answer, and
+     * Windows is told the call did not happen rather than shown one that did.
+     */
+    private fun askForCalls() {
+        if (asks || !resumed) return
+        val missing = arrayOf(Manifest.permission.CALL_PHONE, Manifest.permission.ANSWER_PHONE_CALLS)
+            .filter { checkSelfPermission(it) != PackageManager.PERMISSION_GRANTED }
+        if (missing.isEmpty()) return
+        val prefs = getPreferences(MODE_PRIVATE)
+        if (prefs.getBoolean("calls_permission_asked", false)) return
+        asks = true
+        prefs.edit().putBoolean("calls_permission_asked", true).apply()
+        askedAt = SystemClock.uptimeMillis()
+        requestPermissions(missing.toTypedArray(), CALLS)
+    }
+
+    /**
      * SMS needs two runtime permissions: one to hear a message arrive, one to send what Windows asks for. Asked once, as
      * the phone state's is: a refusal is the user's answer, and the message page says where to change it.
      */
@@ -475,6 +494,16 @@ class MainActivity : Activity() {
                 if (results.isEmpty()) return
                 val refused = permissions.filterIndexed { i, _ -> results.getOrNull(i) != PackageManager.PERMISSION_GRANTED }
                 if (refused.isNotEmpty() && refused.all { unasked(it) }) onlySettingsHelp(R.string.sms_blocked, R.string.sms_blocked_how)
+                askForCalls()
+                askForCamera()
+                askForMicrophone()
+                askForNames()
+            }
+            CALLS -> {
+                asks = false
+                if (results.isEmpty()) return
+                val refused = permissions.filterIndexed { i, _ -> results.getOrNull(i) != PackageManager.PERMISSION_GRANTED }
+                if (refused.isNotEmpty() && refused.all { unasked(it) }) onlySettingsHelp(R.string.calls_blocked, R.string.calls_blocked_how)
                 askForCamera()
                 askForMicrophone()
                 askForNames()
@@ -676,6 +705,9 @@ class MainActivity : Activity() {
 
         /** The two Android permissions that let Windows receive and send messages. */
         const val SMS = 7
+
+        /** The two Android permissions that let a call be placed, taken and ended from Windows. */
+        const val CALLS = 8
 
         /** The one for the names of Wi-Fi networks. */
         const val NAMES = 3

@@ -113,6 +113,8 @@
     <string name="limit_told">It is done</string>
     <string name="limit_despite">Start without it</string>
     <string name="limit_despite_how">Windows then keeps its processes few by itself: apps in the background are closed sooner, and with many apps open some may not start.</string>
+    <string name="calls_blocked">Calls are not allowed</string>
+    <string name="calls_blocked_how">Android no longer asks for calls, because it was refused twice. To place, take and end calls in Windows, allow Phone on the next page under Permissions, then come back and try again.</string>
     <string name="sms_blocked">Messages are not allowed</string>
     <string name="sms_blocked_how">Android no longer asks for messages, because it was refused twice. To receive and send messages in Windows, allow SMS on the next page under Permissions, then come back and try again.</string>
     <string name="camera_blocked">The camera is not allowed</string>
