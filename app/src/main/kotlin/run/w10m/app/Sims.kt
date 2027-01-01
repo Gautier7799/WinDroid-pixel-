@@ -22,12 +22,27 @@ object Sims {
 
     /** The subscription of a slot, or INVALID_SUBSCRIPTION_ID when no SIM is there. */
     fun subscriptionForSlot(context: Context, slot: Int): Int = runCatching {
-        if (Build.VERSION.SDK_INT >= 34) {
+        if (slot !in 0 until MAX) return@runCatching SubscriptionManager.INVALID_SUBSCRIPTION_ID
+
+        // Prefer the slot-index API, then ask the active-subscription list for the same physical slot.
+        // The latter is a useful recovery path on vendor builds while the slot->subId cache is settling.
+        val direct = if (Build.VERSION.SDK_INT >= 34) {
             SubscriptionManager.getSubscriptionId(slot)
         } else {
             val ids = manager(context)?.getSubscriptionIds(slot)
-            if (ids != null && ids.isNotEmpty()) ids[0] else SubscriptionManager.INVALID_SUBSCRIPTION_ID
+            ids?.firstOrNull() ?: SubscriptionManager.INVALID_SUBSCRIPTION_ID
         }
+        if (SubscriptionManager.isValidSubscriptionId(direct)) return@runCatching direct
+
+        val sm = manager(context) ?: return@runCatching SubscriptionManager.INVALID_SUBSCRIPTION_ID
+        val active = runCatching { sm.getActiveSubscriptionInfoForSimSlotIndex(slot) }
+            .getOrNull()
+        active?.subscriptionId
+            ?.takeIf {
+                SubscriptionManager.isValidSubscriptionId(it) &&
+                    SubscriptionManager.getSlotIndex(it) == slot
+            }
+            ?: SubscriptionManager.INVALID_SUBSCRIPTION_ID
     }.getOrDefault(SubscriptionManager.INVALID_SUBSCRIPTION_ID)
 
     /** The slot a subscription is in, or -1 when Android does not know it. */

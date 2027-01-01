@@ -365,12 +365,17 @@ class Cellular(private val context: Context) {
         val base = telephony
         val simState = runCatching { base?.getSimState(slot) ?: TelephonyManager.SIM_STATE_UNKNOWN }
             .getOrDefault(TelephonyManager.SIM_STATE_UNKNOWN)
-        // A card that is here but asks for its PIN, or is locked to a network, is a card: Windows shows it as such
-        // instead of "No SIM". Only ABSENT, NOT_READY and UNKNOWN mean that nothing is in the slot.
+        // NOT_READY, CARD_IO_ERROR, CARD_RESTRICTED and PERM_DISABLED describe an inserted card
+        // whose app/service is not usable yet; they must not be collapsed into "No SIM" in Windows.
+        // UNKNOWN remains unknown until SubscriptionManager or a later SIM-state callback resolves it.
         val cardPresent = simState == TelephonyManager.SIM_STATE_READY ||
             simState == TelephonyManager.SIM_STATE_PIN_REQUIRED ||
             simState == TelephonyManager.SIM_STATE_PUK_REQUIRED ||
-            simState == TelephonyManager.SIM_STATE_NETWORK_LOCKED
+            simState == TelephonyManager.SIM_STATE_NETWORK_LOCKED ||
+            simState == TelephonyManager.SIM_STATE_NOT_READY ||
+            simState == TelephonyManager.SIM_STATE_CARD_IO_ERROR ||
+            simState == TelephonyManager.SIM_STATE_CARD_RESTRICTED ||
+            simState == TelephonyManager.SIM_STATE_PERM_DISABLED
 
         if (permitted && base != null) {
             val subId = subscriptionIdForSlot(slot)
@@ -383,16 +388,28 @@ class Cellular(private val context: Context) {
                     val country = runCatching { mgr.simCountryIso.orEmpty() }.getOrDefault("")
                     val netMccmnc = runCatching { mgr.networkOperator.orEmpty() }.getOrDefault("")
                     val netName = runCatching { mgr.networkOperatorName.orEmpty() }.getOrDefault("")
-                    val roaming = runCatching { mgr.isNetworkRoaming }.getOrDefault(false)
                     val isDefaultData = subId == SubscriptionManager.getDefaultDataSubscriptionId()
                     val svc = w?.service ?: runCatching { mgr.serviceState }.getOrNull()
-                    val simPresent = cardPresent || simMccmnc.length >= 5
+                    // A valid active subscription is authoritative evidence that a card is present. Do not
+                    // depend on SIM operator strings: Android may withhold them while subscription records settle.
+                    val simPresent = cardPresent || SubscriptionManager.isValidSubscriptionId(subId) || simMccmnc.length >= 5
                     val svcState = svc?.state
+                    // LTE/NR packet registration can be healthy while the aggregate ServiceState is stale or
+                    // reflects only circuit-switched registration. Prefer the WWAN packet-switched registration.
+                    val psRegistration = runCatching {
+                        svc?.networkRegistrationInfoList
+                            ?.filter { it.transportType == AccessNetworkConstants.TRANSPORT_TYPE_WWAN &&
+                                it.domain == NetworkRegistrationInfo.DOMAIN_PS }
+                            ?.firstOrNull { it.isNetworkRegistered() }
+                    }.getOrNull()
                     val inService = simPresent && (
-                        svcState == ServiceState.STATE_IN_SERVICE ||
+                        psRegistration != null ||
+                            svcState == ServiceState.STATE_IN_SERVICE ||
                             (svc == null && netMccmnc.isNotEmpty()) ||
                             (isDefaultData && dataUp)
                         )
+                    val roaming = psRegistration?.isNetworkRoaming()
+                        ?: runCatching { mgr.isNetworkRoaming }.getOrDefault(false)
                     val emergencyOnly = simPresent && !inService && svcState == ServiceState.STATE_EMERGENCY_ONLY
                     val rf = if (inService || emergencyOnly) extractRf(svc, w?.overrideCa == true) else RfDetails()
                     val dataNetType = runCatching { mgr.dataNetworkType }.getOrDefault(TelephonyManager.NETWORK_TYPE_UNKNOWN)
