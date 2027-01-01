@@ -131,4 +131,11 @@ class SmsPduTest {
         assertEquals(0, SmsPdu.submitReference(submit))
         assertNull("a submit is not a report", SmsPdu.statusReference(submit))
     }
+
+    @Test
+    fun `a submit with an absolute validity period is read too`() {
+        val m = SmsPdu.decode(bytes("19000C9194710100001000002080629173140805C8329BFD06"), withSmsc = false)!!
+        assertEquals("+491710000001", m.address)
+        assertEquals("Hello", m.text)
+    }
 }

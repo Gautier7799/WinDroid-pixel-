@@ -108,10 +108,11 @@ object SmsPdu {
         i = next
         i += 1  // TP-PID
         val dcs = p[i++].toInt() and 0xFF
+        // TP-VPF, 23.040 9.2.3.1: 01 and 10 are a relative period of one octet, 11 an absolute one of seven.
         when (vpf) {
-            1 -> i += 1        // relative, in the format of TP-SCTS without the zone
-            2 -> i += 7        // absolute
-            else -> Unit       // 0: none; 3 is reserved
+            1, 2 -> i += 1
+            3 -> i += 7
+            else -> Unit       // 00: no period present
         }
         if (i > p.size) return null
         val (text, concat, encoding) = readUserData(p, i, dcs, udhi) ?: return null
