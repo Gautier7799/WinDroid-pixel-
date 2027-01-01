@@ -54,7 +54,7 @@ class CallLinesTest {
 
     @Test
     fun `only what a number can carry is dialled`() {
-        assertEquals("+491710000001", CallLines.dialable("+49 171 000 001"))
+        assertEquals("+49171000001", CallLines.dialable("+49 171 000 001"))
         assertEquals("*100##", CallLines.dialable("*100#,#"))
         assertNull("letters are not a number", CallLines.dialable("CALL me"))
         assertNull("nothing is not a number", CallLines.dialable(""))
