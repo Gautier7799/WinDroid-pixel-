@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <cstdlib>
 #include <cstring>
 #include <deque>
@@ -135,16 +136,19 @@ struct RilState {
     RilRegStatusInfo last_reg[kMaxSims]{};
     RilSignalQuality last_sq[kMaxSims]{};
     std::map<u32, PendingHost> pending;  // token -> the request the host has not answered yet
-    u32 next_token = 1;
     u32 call_seq = 0;
     u32 call_id = 0;
     bool call_active = false;
     u32 call_exec = 0;
     u32 call_status = 0;
+    u32 call_direction = 0;  // RILCALLDIRECTION: 1 incoming, 2 outgoing
     RilAddress call_addr{};
     u32 last_cellular_seq = 0;
 
 };
+
+// One count for all handles: Android's answer names only the token, so two handles must never share one.
+std::atomic<u32> g_next_token{0};
 
 // Every open \Device\PntRil handle, so that a line from the host can reach the one Windows reads.
 std::mutex g_states_mu;
@@ -323,14 +327,14 @@ void build_reg_status(u32 exec, const CellularState& cs, bool radio_on, RilRegSt
 
 void build_signal_quality(u32 exec, const CellularState& cs, bool radio_on, RilSignalQuality& out) {
     const u32 sys = radio_on ? ril_system_type(cs) : 0u;
-    const u32 params = 0x0Fu | (cs.has_snr ? 0x10u : 0u);
+    const u32 params = 0x07u | (cs.has_dbm ? 0x08u : 0u) | (cs.has_snr ? 0x10u : 0u);
     out = {
         sizeof(out),
         params,
         exec,
         sys,
         radio_on && (cs.in_service || cs.emergency_only) ? static_cast<i32>(cs.bars) : 0,
-        radio_on && (cs.in_service || cs.emergency_only) ? cs.dbm : 0,
+        radio_on && (cs.in_service || cs.emergency_only) && cs.has_dbm ? cs.dbm : 0,
         radio_on && cs.has_snr ? cs.snr_db : 0,
     };
 }
@@ -342,7 +346,7 @@ void build_call_info(u32 exec, u32 call_id, u32 direction, u32 status, const Ril
     out.dwParams = 0x7Fu;
     out.dwExecutor = exec;
     out.dwID = call_id;
-    out.dwDirection = direction;  // 2 = RIL_CALLDIR_OUTGOING
+    out.dwDirection = direction;  // 1 = RIL_CALLDIR_INCOMING, 2 = RIL_CALLDIR_OUTGOING
     out.dwStatus = status;        // 2 NEW_OUTGOING, 3 INCOMING, 4 CONNECTED, 5 DISCONNECTED
     out.dwType = 2u;              // 1-based RIL_CALLTYPE_VOICE
     out.dwMultiparty = 1u;        // 1-based RIL_CALL_SINGLEPARTY
@@ -752,8 +756,7 @@ NTSTATUS ril_write(Call& c, const std::shared_ptr<File>& f, u64 buf, u32 len) {
             u32 token = 0;
             {
                 std::lock_guard lk(st.mu);
-                token = ++st.next_token;
-                if (token == 0) token = ++st.next_token;
+                token = ++g_next_token;
                 st.pending[token] = PendingHost{call_lines::Action::kDial, req.cmd_id, req.context, exec, addr};
             }
             PN_INFO("[ril] cmd=49 slot=%u token=%u digits=%u -> Android Telecom", exec, token,
@@ -776,8 +779,7 @@ NTSTATUS ril_write(Call& c, const std::shared_ptr<File>& f, u64 buf, u32 len) {
             u32 token = 0;
             {
                 std::lock_guard lk(st.mu);
-                token = ++st.next_token;
-                if (token == 0) token = ++st.next_token;
+                token = ++g_next_token;
                 st.pending[token] = PendingHost{kind, req.cmd_id, req.context, exec, {}};
             }
             PN_INFO("[ril] cmd=50 slot=%u command=%u token=%u -> Android Telecom", exec, p1, token);
@@ -854,6 +856,7 @@ void ril_host_call_result(size_t slot, u32 token, bool ok) {
                 st->call_active = true;
                 st->call_exec = ph.exec;
                 st->call_status = 2u;  // RIL_CPISTAT_NEW_OUTGOING
+                st->call_direction = 2u;
                 st->call_addr = ph.addr;
             }
         }
@@ -885,6 +888,7 @@ void ril_host_call_state(size_t slot, u32 status) {
     for (auto& st : open_states()) {
         u32 id = 0, exec = 0;
         RilAddress addr{};
+        u32 direction = 0;
         {
             std::lock_guard lk(st->mu);
             if (status == 3u && !st->call_active) {
@@ -894,6 +898,7 @@ void ril_host_call_state(size_t slot, u32 status) {
                 st->call_active = true;
                 st->call_exec = slot < kMaxSims ? static_cast<u32>(slot) : 0u;
                 st->call_status = 3u;
+                st->call_direction = 1u;
                 st->call_addr = {};
                 st->call_addr.cbSize = sizeof(st->call_addr);
                 st->call_addr.dwParams = 0x07u;
@@ -904,9 +909,10 @@ void ril_host_call_state(size_t slot, u32 status) {
             id = st->call_id;
             exec = st->call_exec;
             addr = st->call_addr;
+            direction = st->call_direction;
         }
         RilCallInfoV2 ci{};
-        build_call_info(exec, id, 2u, status, addr, ci);
+        build_call_info(exec, id, direction, status, addr, ci);
         {
             std::lock_guard lk(st->mu);
             push_notify_locked(*st, kNotifyCallProgressInfo, &ci, sizeof(ci));

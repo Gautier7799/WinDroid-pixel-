@@ -8,6 +8,7 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.os.Build
+import android.os.Handler
 import android.provider.Telephony
 import android.telephony.SmsManager
 import android.telephony.SubscriptionManager
@@ -32,6 +33,7 @@ class Sms(private val context: Context) {
     private val waiting = LinkedHashMap<String, Request>()
     private val multipart = LinkedHashMap<String, Group>()
     private var reference = 1
+    private val main = Handler(context.mainLooper)
 
     /** One `C sms send` from Windows. */
     private class Request(val id: String, val slot: Int, val message: SmsPdu.Message)
@@ -46,6 +48,7 @@ class Sms(private val context: Context) {
     fun begin(tell: (String) -> Unit) {
         this.tell = tell
         SmsRelay.current = this
+        SmsSpool.drain(context).forEach(tell)
         val filter = IntentFilter().apply {
             addAction(ACTION_SENT)
             addAction(ACTION_DELIVERED)
@@ -99,7 +102,8 @@ class Sms(private val context: Context) {
                 continue
             }
             taken += 1
-            tell?.invoke("C sms in $slot ${part.timestampMs} ${hex(pdu)}")
+            val arrived = "C sms in $slot ${part.timestampMs} ${hex(pdu)}"
+            tell?.invoke(arrived) ?: SmsSpool.add(context, arrived)
             Log.i(TAG, "sms in slot=$slot from=${part.address} part=${part.seq}/${part.total} ${part.encoding} ${pdu.size}B")
         }
         if (taken == 0) Log.i(TAG, "sms broadcast with nothing new (${messages.size} part(s))")
@@ -112,6 +116,7 @@ class Sms(private val context: Context) {
     }.getOrDefault(SubscriptionManager.INVALID_SUBSCRIPTION_ID)
 
     /** A command from the kernel. */
+    @Synchronized
     fun take(line: String) {
         val f = line.split(' ')
         if (f.size < 3 || f[0] != "C" || f[1] != "sms") return
@@ -139,7 +144,9 @@ class Sms(private val context: Context) {
         val request = Request(id, slot, message)
         if (message.total != null && message.total > 1 && message.ref != null) {
             val key = "$slot|${message.ref}|${message.total}"
-            val group = multipart.getOrPut(key) { Group(slot, message.total) }
+            val group = multipart.getOrPut(key) {
+                Group(slot, message.total).also { g -> main.postDelayed({ expire(key, g) }, PART_TIMEOUT_MS) }
+            }
             group.parts[message.seq ?: 1] = request
             if (group.parts.size < group.total) {
                 Log.i(TAG, "part ${message.seq}/${group.total} of ${message.address} kept, ${group.parts.size} of ${group.total} here")
@@ -151,6 +158,14 @@ class Sms(private val context: Context) {
             return
         }
         send(listOf(request), multipartText = null)
+    }
+
+    /** The other parts did not come: the ones held are answered as failed rather than left waiting. */
+    @Synchronized
+    private fun expire(key: String, group: Group) {
+        if (multipart[key] !== group) return
+        multipart.remove(key)
+        group.parts.values.forEach { refuse(it.id, "the other parts of the long message did not arrive") }
     }
 
     /** Sends one message, or all the parts of a long one, through the SIM of the slot it came for. */
@@ -271,6 +286,7 @@ class Sms(private val context: Context) {
         const val EXTRA_ID = "run.w10m.app.SMS_ID"
         const val ERR_NOT_SENT = 100
         const val ERR_GENERIC = 1
+        private const val PART_TIMEOUT_MS = 30_000L
 
         fun hex(bytes: ByteArray): String {
             val sb = StringBuilder(bytes.size * 2)
@@ -305,6 +321,29 @@ object SmsRelay {
 /** Android's SMS_RECEIVED, which comes to the app only when it holds RECEIVE_SMS. */
 class SmsReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
-        SmsRelay.current?.onReceive(intent)
+        // With no session running, a Sms of its own has nobody to tell and puts the message aside.
+        (SmsRelay.current ?: Sms(context.applicationContext)).onReceive(intent)
     }
+}
+
+/** Messages that arrived while Windows was not running, until the next session takes them. The newest 32 are kept. */
+private object SmsSpool {
+    private fun file(context: Context) = File(context.filesDir, "sms-spool.txt")
+
+    @Synchronized
+    fun add(context: Context, line: String) {
+        runCatching {
+            val f = file(context)
+            val lines = if (f.isFile) f.readLines() else emptyList()
+            f.writeText((lines + line).takeLast(32).joinToString("\n"))
+        }
+    }
+
+    @Synchronized
+    fun drain(context: Context): List<String> = runCatching {
+        val f = file(context)
+        val lines = if (f.isFile) f.readLines().filter { it.isNotBlank() } else emptyList()
+        f.delete()
+        lines
+    }.getOrDefault(emptyList())
 }

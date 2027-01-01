@@ -11,6 +11,7 @@
 #include <map>
 #include <mutex>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include "../log.hpp"
@@ -20,6 +21,7 @@
 #include "../win32k/window.hpp"
 #include "afd.hpp"
 #include "sms_codec.hpp"
+#include "wwan_changes.hpp"
 
 namespace pn {
 
@@ -345,7 +347,7 @@ std::vector<u8> build_signal_state_payload(const CellularState& cs) {
     std::vector<u8> p;
     append_ndis_header(p, 0x80, 1, 0);
     append_u32(p, 0);
-    append_u32(p, (radio_on && cs.in_service) ? wwan_rssi(cs.dbm) : 99u);
+    append_u32(p, (radio_on && cs.in_service && cs.has_dbm) ? wwan_rssi(cs.dbm) : 99u);
     append_u32(p, 99u);
     append_u32(p, 5u);
     append_u32(p, 2u);
@@ -542,6 +544,34 @@ void enqueue_indication(u32 status, u64 req_id, const std::vector<u8>& payload, 
         h.indications.push_back(std::move(pkt));
     }
     retry_io();
+}
+
+// Tells Windows what changed since it was last told, once it listens for notifications.
+void watch_cellular_changes() {
+    static std::once_flag once;
+    std::call_once(once, [] {
+        std::thread([] {
+            Phone& p = phone();
+            wwan_changes::Tracker told;
+            for (;;) {
+                const u32 seq = p.changed.seq;
+                for (size_t slot = 0; slot < slot_count(); ++slot) {
+                    const CellularState cs = snapshot_slot(slot);
+                    if (!cs.told) continue;
+                    const auto send = [&](u32 status, const std::vector<u8>& payload) {
+                        if (told.changed(slot, status, payload))
+                            enqueue_indication(status, 0, payload, kAdapterNames[slot]);
+                    };
+                    send(kStatusRadioState, build_radio_state_payload());
+                    send(kStatusReadyInfo, build_ready_info_payload(slot, cs));
+                    send(kStatusRegisterState, build_register_state_payload(cs));
+                    send(kStatusPacketService, build_packet_service_payload(cs));
+                    send(kStatusSignalState, build_signal_state_payload(cs));
+                }
+                p.changed.wait(seq, 3'600'000);
+            }
+        }).detach();
+    });
 }
 
 bool handle_oid(WwanHub& hub, u32 oid, bool is_set, size_t slot, const u8* in_data, u32 in_len, u64 req_id,
@@ -801,6 +831,7 @@ NTSTATUS wwan_ioctl(Call& c, const std::shared_ptr<File>& f, u32 code, u64 in, u
             std::lock_guard lk(hub.mu);
             hub.notify_started = true;
             PN_INFO("[wwan] start notify");
+            watch_cellular_changes();
             complete_io(c, c.arg(1), c.arg(4), st::SUCCESS, 0);
             return st::SUCCESS;
         }

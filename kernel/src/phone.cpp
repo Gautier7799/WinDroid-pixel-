@@ -99,7 +99,8 @@ static bool cellular_line(const char* text) {
     next.data_connected = data != 0;
     next.roaming = roaming != 0;
     next.bars = static_cast<u8>(std::clamp(bars, 0, 4));
-    next.dbm = std::clamp(dbm, -156, -31);
+    next.has_dbm = dbm >= -156 && dbm <= -31;  // the app says -999 when it has no reading
+    if (next.has_dbm) next.dbm = dbm;
     next.radio_type = static_cast<u8>(std::clamp(type, 0, 6));
     copy_opt_field(sim_mccmnc, next.sim_mccmnc, sizeof(next.sim_mccmnc));
     copy_opt_field(net_mccmnc, next.net_mccmnc, sizeof(next.net_mccmnc));

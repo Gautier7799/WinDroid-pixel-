@@ -35,6 +35,7 @@ struct CellularState {
     bool has_snr = false;
     u8 bars = 0;         // 0..4
     u8 radio_type = 0;   // 0=none, 1=GPRS, 2=EDGE, 3=UMTS, 4=HSPA, 5=LTE, 6=NR
+    bool has_dbm = false;  // Android gave a reading
     i32 dbm = -113;
     i32 bandwidth_khz = 0;
     i32 channel = -1;    // EARFCN / NR-ARFCN / UARFCN / ARFCN

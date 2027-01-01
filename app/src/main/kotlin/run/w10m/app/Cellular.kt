@@ -2,7 +2,6 @@ package run.w10m.app
 
 import android.Manifest
 import android.content.Context
-import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.ConnectivityManager
 import android.net.Uri
@@ -10,6 +9,7 @@ import android.net.Network
 import android.net.NetworkCapabilities
 import android.net.NetworkRequest
 import android.os.Build
+import android.os.Bundle
 import android.os.Handler
 import android.util.Log
 import android.telecom.TelecomManager
@@ -166,7 +166,7 @@ class Cellular(private val context: Context) {
         listenNetwork()
         refreshSlots()
         sendRaw("C toggle ${if (enabled) 1 else 0}")
-        runCatching { telephony?.registerTelephonyCallback(main::post, callListener) }
+        listenCalls()
         publishAll()
     }
 
@@ -175,6 +175,9 @@ class Cellular(private val context: Context) {
         tell = null
         sendRaw = null
         runCatching { telephony?.unregisterTelephonyCallback(callListener) }
+        listeningCalls = false
+        pendingDial = null
+        main.removeCallbacks(dialExpired)
         cellCallback?.let { runCatching { connectivity.unregisterNetworkCallback(it) } }
         cellCallback = null
         cellNetwork = null
@@ -191,6 +194,7 @@ class Cellular(private val context: Context) {
             return
         }
         refreshSlots()
+        listenCalls()  // READ_PHONE_STATE may have been granted after begin()
         publishAll()
     }
 
@@ -216,6 +220,8 @@ class Cellular(private val context: Context) {
      */
     private val callListener = object : TelephonyCallback(), TelephonyCallback.CallStateListener {
         override fun onCallStateChanged(state: Int) {
+            // The answer to a dial goes first: the kernel takes a call's state only for a call it knows.
+            if (state == TelephonyManager.CALL_STATE_OFFHOOK) finishDial(true)
             tell?.invoke(CallLines.stateLine(Sims.slotInCall(context), state))
         }
     }
@@ -224,37 +230,70 @@ class Cellular(private val context: Context) {
         tell?.invoke(CallLines.result(slot, token, ok))
     }
 
-    private fun placeCall(slot: Int, token: Int, number: String) {
-        val ok = CallLines.dialable(number)?.let { dialable ->
-            runCatching {
-                if (!granted(Manifest.permission.CALL_PHONE)) throw SecurityException("CALL_PHONE")
-                context.startActivity(
-                    Intent(Intent.ACTION_CALL, Uri.fromParts("tel", dialable, null))
-                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
-                )
-                true
-            }.getOrDefault(false)
-        } ?: false
-        if (!ok) {
-            val why = if (CallLines.dialable(number) == null) "no usable number" else "Android refused"
-            Log.w(TAG, "not dialling on slot ${slot + 1}: $why")
-        }
+    private var listeningCalls = false
+    private var pendingDial: Pair<Int, Int>? = null  // slot, token
+    private val dialExpired = Runnable { finishDial(false) }
+
+    private fun listenCalls() {
+        if (listeningCalls || !hasPermission()) return
+        listeningCalls = runCatching { telephony!!.registerTelephonyCallback(main::post, callListener) }.isSuccess
+    }
+
+    private fun finishDial(ok: Boolean) {
+        val (slot, token) = pendingDial ?: return
+        pendingDial = null
+        main.removeCallbacks(dialExpired)
+        if (!ok) Log.w(TAG, "no call started on slot ${slot + 1}")
         report(slot, token, ok)
     }
 
+    /**
+     * Places the call on the SIM of this slot, never on another one. Telecom's placeCall returns nothing, so Windows is
+     * answered only when the phone goes off the hook, or told it failed after [DIAL_TIMEOUT_MS].
+     */
+    @Suppress("MissingPermission", "DEPRECATION")
+    private fun placeCall(slot: Int, token: Int, number: String) {
+        val started = runCatching {
+            val dialable = requireNotNull(CallLines.dialable(number)) { "no usable number" }
+            check(granted(Manifest.permission.CALL_PHONE) && listeningCalls) { "missing permission" }
+            val tm = requireNotNull(telephony)
+            check(pendingDial == null && tm.callState == TelephonyManager.CALL_STATE_IDLE) { "a call is already there" }
+            val subId = subscriptionIdForSlot(slot)
+            check(SubscriptionManager.isValidSubscriptionId(subId)) { "no SIM in the slot" }
+            val telecom = context.getSystemService(TelecomManager::class.java)
+            val account = requireNotNull(
+                telecom.callCapablePhoneAccounts.firstOrNull { tm.getSubscriptionId(it) == subId },
+            ) { "no phone account for the SIM" }
+            pendingDial = slot to token
+            main.postDelayed(dialExpired, DIAL_TIMEOUT_MS)
+            telecom.placeCall(
+                Uri.fromParts("tel", dialable, null),
+                Bundle().apply { putParcelable(TelecomManager.EXTRA_PHONE_ACCOUNT_HANDLE, account) },
+            )
+        }
+        started.onFailure {
+            Log.w(TAG, "not dialling on slot ${slot + 1}: ${it.javaClass.simpleName}")
+            if (pendingDial == slot to token) finishDial(false) else report(slot, token, false)
+        }
+    }
+
+    @Suppress("MissingPermission", "DEPRECATION")
     private fun answerCall(slot: Int, token: Int) {
         val ok = runCatching {
-            if (!granted(Manifest.permission.ANSWER_PHONE_CALLS)) throw SecurityException("ANSWER_PHONE_CALLS")
+            check(granted(Manifest.permission.ANSWER_PHONE_CALLS)) { "ANSWER_PHONE_CALLS" }
+            check(telephony?.callState == TelephonyManager.CALL_STATE_RINGING) { "nothing is ringing" }
             context.getSystemService(TelecomManager::class.java).acceptRingingCall()
         }.isSuccess
         report(slot, token, ok)
     }
 
+    @Suppress("MissingPermission", "DEPRECATION")
     private fun hangUpCall(slot: Int, token: Int) {
+        // endCall() says itself whether it ended anything.
         val ok = runCatching {
-            if (!granted(Manifest.permission.ANSWER_PHONE_CALLS)) throw SecurityException("ANSWER_PHONE_CALLS")
+            check(granted(Manifest.permission.ANSWER_PHONE_CALLS)) { "ANSWER_PHONE_CALLS" }
             context.getSystemService(TelecomManager::class.java).endCall()
-        }.isSuccess
+        }.getOrDefault(false)
         report(slot, token, ok)
     }
 
@@ -622,6 +661,7 @@ class Cellular(private val context: Context) {
     companion object {
         private const val TAG = "WinDroidCellular"
         private const val UNKNOWN_DBM = -999
+        private const val DIAL_TIMEOUT_MS = 10_000L
         const val MAX_SIMS = 2
         const val TYPE_NONE = 0
         const val TYPE_GPRS = 1
