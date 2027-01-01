@@ -35,9 +35,13 @@ object Sims {
         if (SubscriptionManager.isValidSubscriptionId(direct)) return@runCatching direct
 
         val sm = manager(context) ?: return@runCatching SubscriptionManager.INVALID_SUBSCRIPTION_ID
-        val active = runCatching { sm.getActiveSubscriptionInfoForSimSlotIndex(slot)?.subscriptionId }
+        val active = runCatching { sm.getActiveSubscriptionInfoForSimSlotIndex(slot) }
             .getOrNull()
-        active?.takeIf { SubscriptionManager.isValidSubscriptionId(it) }
+        active?.subscriptionId
+            ?.takeIf {
+                SubscriptionManager.isValidSubscriptionId(it) &&
+                    SubscriptionManager.getSlotIndex(it) == slot
+            }
             ?: SubscriptionManager.INVALID_SUBSCRIPTION_ID
     }.getOrDefault(SubscriptionManager.INVALID_SUBSCRIPTION_ID)
 
