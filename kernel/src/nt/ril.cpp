@@ -17,6 +17,7 @@
 #include "../win32k/host.hpp"
 #include "afd.hpp"
 #include "call_lines.hpp"
+#include "uicc.hpp"
 
 namespace pn {
 
@@ -450,6 +451,13 @@ void queue_live_updates_locked(RilState& st) {
     }
 }
 
+// Whether the app last said a card is in a slot: the same answer slot enumeration gives Windows.
+bool slot_has_card(u32 slot) {
+    if (slot >= uicc::kSlotCount) return false;
+    win32k::UserGuard g;
+    return phone().cellular[slot].sim_present;
+}
+
 void fill_slot_info(u32 (&slots)[5], u32& byte_len, bool& sim0, bool& sim1, bool& slot1_present) {
     {
         win32k::UserGuard g;
@@ -631,9 +639,19 @@ NTSTATUS ril_write(Call& c, const std::shared_ptr<File>& f, u64 buf, u32 len) {
             queue_live_updates_locked(st);
             break;
         }
-        case 13: {  // RIL_GetCardInfo: ICCID is privileged and unavailable to this app.
-            u32 err[4] = {16, 0, 0x81000001u, 0};
-            push_reply(st, 2, req.cmd_id, req.context, err, sizeof(err));
+        case 13: {  // RIL_GetCardInfo(slot) -> RIL_CARDINFO (0x160 B, nt/uicc.hpp)
+            // A card Android says is there, with the one USIM application Windows opens the card by. Answering an
+            // error for a card that is in the phone is what makes Windows call it missing; the ICCID stays empty
+            // because only a privileged program may read it, and the handle is this kernel's token, not the card's.
+            if (!slot_has_card(p0)) {
+                u32 err[4] = {16, 0, 0x81000001u, 0};
+                PN_REFUSED("[ril] cmd=13 slot=%u: no card there", p0);
+                push_reply(st, 2, req.cmd_id, req.context, err, sizeof(err));
+                break;
+            }
+            const uicc::CardInfo card = uicc::card_info(p0);
+            PN_INFO("[ril] cmd=13 slot=%u -> card present, one USIM (handle 0x%x)", p0, card.app.handle);
+            push_reply(st, 1, req.cmd_id, req.context, &card, sizeof(card));
             break;
         }
         case 19: {  // RIL_GetIMSI: Android does not expose IMSI to this app.
@@ -642,6 +660,13 @@ NTSTATUS ril_write(Call& c, const std::shared_ptr<File>& f, u64 buf, u32 len) {
             break;
         }
         case 21: {  // RIL_GetUiccLockState(hUiccApp=p0, dwKeyRef=p1) -> RILUICCLOCKSTATE (28 B, rilapitypes.h)
+            const int card_slot = uicc::slot_of(p0);
+            if (card_slot < 0 || !slot_has_card(static_cast<u32>(card_slot))) {
+                u32 err[4] = {16, 0, 0x81000001u, 0};
+                PN_REFUSED("[ril] cmd=21 hApp=0x%x: no card by that handle", p0);
+                push_reply(st, 2, req.cmd_id, req.context, err, sizeof(err));
+                break;
+            }
             struct {
                 u32 cbSize;
                 u32 dwParams;
