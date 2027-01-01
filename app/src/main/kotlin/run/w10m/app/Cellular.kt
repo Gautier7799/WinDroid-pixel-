@@ -383,16 +383,28 @@ class Cellular(private val context: Context) {
                     val country = runCatching { mgr.simCountryIso.orEmpty() }.getOrDefault("")
                     val netMccmnc = runCatching { mgr.networkOperator.orEmpty() }.getOrDefault("")
                     val netName = runCatching { mgr.networkOperatorName.orEmpty() }.getOrDefault("")
-                    val roaming = runCatching { mgr.isNetworkRoaming }.getOrDefault(false)
                     val isDefaultData = subId == SubscriptionManager.getDefaultDataSubscriptionId()
                     val svc = w?.service ?: runCatching { mgr.serviceState }.getOrNull()
-                    val simPresent = cardPresent || simMccmnc.length >= 5
+                    // A valid active subscription is authoritative evidence that a card is present. Do not
+                    // depend on SIM operator strings: Android may withhold them while subscription records settle.
+                    val simPresent = cardPresent || SubscriptionManager.isValidSubscriptionId(subId) || simMccmnc.length >= 5
                     val svcState = svc?.state
+                    // LTE/NR packet registration can be healthy while the aggregate ServiceState is stale or
+                    // reflects only circuit-switched registration. Prefer the WWAN packet-switched registration.
+                    val psRegistration = runCatching {
+                        svc?.networkRegistrationInfoList
+                            ?.filter { it.transportType == AccessNetworkConstants.TRANSPORT_TYPE_WWAN &&
+                                it.domain == NetworkRegistrationInfo.DOMAIN_PS }
+                            ?.firstOrNull { it.isNetworkRegistered() }
+                    }.getOrNull()
                     val inService = simPresent && (
-                        svcState == ServiceState.STATE_IN_SERVICE ||
+                        psRegistration != null ||
+                            svcState == ServiceState.STATE_IN_SERVICE ||
                             (svc == null && netMccmnc.isNotEmpty()) ||
                             (isDefaultData && dataUp)
                         )
+                    val roaming = psRegistration?.isNetworkRoaming()
+                        ?: runCatching { mgr.isNetworkRoaming }.getOrDefault(false)
                     val emergencyOnly = simPresent && !inService && svcState == ServiceState.STATE_EMERGENCY_ONLY
                     val rf = if (inService || emergencyOnly) extractRf(svc, w?.overrideCa == true) else RfDetails()
                     val dataNetType = runCatching { mgr.dataNetworkType }.getOrDefault(TelephonyManager.NETWORK_TYPE_UNKNOWN)
