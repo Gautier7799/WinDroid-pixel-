@@ -108,6 +108,19 @@ jobs:
           IMAGE_REPO: ${{ vars.W10M_IMAGE_REPO || 'WindySha/WinDroid' }}
         run: scripts/detect_image_update.sh
 
+      # The parts of the phone bridge that need no phone: the SMS codec (a plain computer's compiler) and the app's
+      # Kotlin codec and inbox (the JVM). They run before the APK is built, so a broken bridge stops the build here.
+      - name: Bridge tests
+        run: |
+          set -euo pipefail
+          kernel/tests/host/run.sh
+          cd app
+          ./gradlew --no-daemon :testDebugUnitTest \
+            -Pw10m.pack= \
+            -Pw10m.imageRepo="${{ steps.image.outputs.image_repo }}" \
+            -Pw10m.imageTag="${{ steps.image.outputs.image_tag }}" \
+            -Pw10m.updateRepo="${{ github.repository }}"
+
       - name: App (debug)
         run: |
           cd app

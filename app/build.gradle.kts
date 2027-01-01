@@ -284,3 +284,8 @@ androidComponents {
         it.sources.assets?.addGeneratedSourceDirectory(image, Image::out)
     }
 }
+
+dependencies {
+    // The pure Kotlin parts of the phone bridge (SMS codec, inbox) are checked on a computer, without a phone.
+    testImplementation("junit:junit:4.13.2")
+}

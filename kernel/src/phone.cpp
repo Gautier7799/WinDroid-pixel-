@@ -7,6 +7,7 @@
 
 #include "log.hpp"
 #include "nt/motion.hpp"
+#include "nt/wwan.hpp"
 #include "nt/power.hpp"
 #include "nt/wifi.hpp"
 
@@ -55,6 +56,8 @@ size_t primary_cellular_slot() {
 
 static bool cellular_line(const char* text) {
     Phone& p = phone();
+    // SMS lines share the "C" prefix: `sms in ...` and `sms result ...` (nt/wwan.cpp).
+    if (std::strncmp(text, "sms ", 4) == 0) return wwan_sms_line(text);
     if (std::strncmp(text, "toggle ", 7) == 0) {
         const bool on = text[7] != '0';
         const bool prev = p.cellular_os_enabled.exchange(on, std::memory_order_acq_rel);

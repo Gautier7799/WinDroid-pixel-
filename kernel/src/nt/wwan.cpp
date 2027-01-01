@@ -8,14 +8,18 @@
 #include <cstdio>
 #include <cstring>
 #include <deque>
+#include <map>
 #include <mutex>
+#include <string>
 #include <vector>
 
 #include "../log.hpp"
 #include "../phone.hpp"
 #include "../vm.hpp"
+#include "../win32k/host.hpp"
 #include "../win32k/window.hpp"
 #include "afd.hpp"
+#include "sms_codec.hpp"
 
 namespace pn {
 
@@ -70,6 +74,7 @@ constexpr u32 kStatusPacketService    = 0x40041009u;
 constexpr u32 kStatusSignalState      = 0x4004100Au;
 constexpr u32 kStatusContextState     = 0x4004100Bu;
 constexpr u32 kStatusSmsConfiguration = 0x4004100Eu;
+constexpr u32 kStatusSmsSend          = 0x40041010u;
 constexpr u32 kStatusSmsReceive       = 0x4004100Fu;
 constexpr u32 kStatusSmsDelete        = 0x40041011u;
 constexpr u32 kStatusSmsStatus        = 0x40041012u;
@@ -466,7 +471,90 @@ std::vector<u8> build_device_services_payload() {
     return p;
 }
 
-bool handle_oid(WwanHub& hub, u32 oid, bool is_set, size_t slot, u32& out_status, std::vector<u8>& out_payload) {
+// SMS. The app hands over each part Android received (`C sms in`), the store keeps it as a modem keeps its messages,
+// and Windows reads, deletes and sends through the OIDs below. A message Windows sends is given to the app with
+// `C sms send` and answered only when the app says what Android did with it (`C sms result`): never before.
+constexpr size_t kMaxSmsRecords = 16;
+
+struct SmsStore {
+    std::mutex mu;
+    struct Rec {
+        bool used = false;
+        u32 index = 0;
+        u64 ts = 0;
+        std::vector<u8> pdu;
+    };
+    std::vector<Rec> recs[kMaxSims];
+    u32 next_index[kMaxSims] = {1u, 1u};
+    struct Pending {
+        u64 req_id = 0;
+        size_t slot = 0;
+        std::u16string iface;
+    };
+    std::map<u32, Pending> pending;
+    u32 next_id = 1;
+};
+
+SmsStore& sms_store() {
+    static SmsStore s;
+    return s;
+}
+
+std::string hex_of(const std::vector<u8>& v) {
+    static constexpr char kHex[] = "0123456789ABCDEF";
+    std::string out;
+    out.reserve(v.size() * 2);
+    for (u8 b : v) {
+        out.push_back(kHex[b >> 4]);
+        out.push_back(kHex[b & 0x0F]);
+    }
+    return out;
+}
+
+bool unhex_into(const char* s, std::vector<u8>& out) {
+    out.clear();
+    const size_t n = std::strlen(s);
+    if (n == 0 || n % 2) return false;
+    for (size_t i = 0; i < n; i += 2) {
+        auto nibble = [](char c) -> int {
+            if (c >= '0' && c <= '9') return c - '0';
+            if (c >= 'A' && c <= 'F') return c - 'A' + 10;
+            if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+            return -1;
+        };
+        const int hi = nibble(s[i]);
+        const int lo = nibble(s[i + 1]);
+        if (hi < 0 || lo < 0) return false;
+        out.push_back(static_cast<u8>((hi << 4) | lo));
+    }
+    return true;
+}
+
+// The records of one slot, as the SMS OIDs answer them.
+std::vector<sms::Record> sms_records_locked(const SmsStore& st, size_t slot, u32 only_index, bool single) {
+    std::vector<sms::Record> out;
+    for (const auto& r : st.recs[slot]) {
+        if (!r.used) continue;
+        if (single && r.index != only_index) continue;
+        out.push_back(sms::Record{r.index, r.pdu});
+    }
+    std::sort(out.begin(), out.end(), [](const sms::Record& a, const sms::Record& b) { return a.index < b.index; });
+    return out;
+}
+
+void enqueue_indication(u32 status, u64 req_id, const std::vector<u8>& payload, const std::u16string& iface) {
+    WwanHub& h = wwan_hub();
+    auto pkt = build_indication(status, req_id, payload, iface);
+    {
+        std::lock_guard lk(h.mu);
+        h.indications.push_back(std::move(pkt));
+    }
+    retry_io();
+}
+
+bool handle_oid(WwanHub& hub, u32 oid, bool is_set, size_t slot, const u8* in_data, u32 in_len, u64 req_id,
+                u32& out_status, std::vector<u8>& out_payload, bool& deferred) {
+    deferred = false;
     const CellularState cs = snapshot_slot(slot);
     switch (oid) {
         case kOidGenSupportedList: {
@@ -518,13 +606,20 @@ bool handle_oid(WwanHub& hub, u32 oid, bool is_set, size_t slot, u32& out_status
             out_status = kStatusContextState;
             out_payload = build_context_state_payload();
             return true;
-        case kOidSmsRead:
+        case kOidSmsRead: {
+            // A modem answers with the messages it holds, oldest first, whichever filter was asked for.
+            SmsStore& st = sms_store();
+            std::lock_guard lk(st.mu);
             out_status = kStatusSmsReceive;
-            out_payload = build_empty_list_payload();
+            out_payload = sms::records_payload(sms::kFlagAll, sms_records_locked(st, slot, 0, false));
             return true;
+        }
         case kOidSmsDelete:
+            // Deleting one message by its index is what Windows asks for; the index is in a request shape that has not
+            // been read out of wwansvc yet, so the answer says what happened to the store as a whole and nothing is
+            // removed: a message deleted on the phone but still in Windows would be lost from both.
             out_status = kStatusSmsDelete;
-            out_payload = build_status_only_payload();
+            out_payload = sms::status_only();
             return true;
         case kOidHomeProvider:
             out_status = kStatusHomeProvider;
@@ -542,10 +637,16 @@ bool handle_oid(WwanHub& hub, u32 oid, bool is_set, size_t slot, u32& out_status
             out_status = kStatusSignalState;
             out_payload = build_signal_state_payload(cs);
             return true;
-        case kOidSmsConfiguration:
+        case kOidSmsConfiguration: {
+            SmsStore& st = sms_store();
+            std::lock_guard lk(st.mu);
+            u32 count = 0;
+            for (const auto& r : st.recs[slot]) count += r.used ? 1u : 0u;
             out_status = kStatusSmsConfiguration;
-            out_payload = build_sms_config_payload();
+            // The SMSC stays empty: Android keeps it, and an empty field is not a made-up number.
+            out_payload = sms::configuration("", count);
             return true;
+        }
         case kOidSmsStatus:
             out_status = kStatusSmsStatus;
             out_payload = build_sms_status_payload();
@@ -554,10 +655,29 @@ bool handle_oid(WwanHub& hub, u32 oid, bool is_set, size_t slot, u32& out_status
             out_status = kStatusDeviceServices;
             out_payload = build_device_services_payload();
             return true;
-        case kOidSmsSend:
-            // No host SMS transport exists yet. Refuse instead of acknowledging a
-            // message that was never submitted to Android.
-            return false;
+        case kOidSmsSend: {
+            // Windows' PDU goes to the app, which sends it through the SIM of this slot and answers with what Android
+            // said. Nothing is answered here: a status before the message left the phone would be a lie.
+            out_status = kStatusSmsSend;
+            u32 format = 0;
+            std::vector<u8> pdu;
+            if (!sms::parse_send_request(reinterpret_cast<const u8*>(in_data), in_len, format, pdu)) {
+                out_payload = sms::send_status(0, 0, sms::kWwanStatusSmsOperationNotSupported);
+                PN_REFUSED("[wwan] SMS send refused: the request is not a whole SMS-SUBMIT (%u bytes)", in_len);
+                return true;
+            }
+            SmsStore& st = sms_store();
+            u32 id = 0;
+            {
+                std::lock_guard lk(st.mu);
+                id = st.next_id++;
+                st.pending[id] = SmsStore::Pending{req_id, slot, kAdapterNames[slot]};
+            }
+            win32k::tell_display("C sms send " + std::to_string(id) + " " + std::to_string(slot) + " " + hex_of(pdu));
+            PN_INFO("[wwan] SMS send #%u slot=%zu %zu B handed to the app", id, slot, pdu.size());
+            deferred = true;
+            return true;
+        }
         case kOidPreshutdown:
             return false;
         default:
@@ -566,6 +686,64 @@ bool handle_oid(WwanHub& hub, u32 oid, bool is_set, size_t slot, u32& out_status
 }
 
 }  // namespace
+
+bool wwan_sms_line(const char* text) {
+    if (std::strncmp(text, "sms in ", 7) == 0) {
+        int slot = 0;
+        unsigned long long ts = 0;
+        char hex[2 * sms::kMaxPdu + 8] = {};
+        if (std::sscanf(text + 7, "%d %llu %359s", &slot, &ts, hex) != 3) return false;
+        if (slot < 0 || static_cast<size_t>(slot) >= kMaxSims) return false;
+        std::vector<u8> pdu;
+        if (!unhex_into(hex, pdu) || pdu.empty() || pdu.size() > sms::kMaxPdu) {
+            PN_REFUSED("[wwan] SMS in refused: %zu bytes of pdu", pdu.size());
+            return false;
+        }
+        sms::Record rec;
+        {
+            SmsStore& st = sms_store();
+            std::lock_guard lk(st.mu);
+            auto& list = st.recs[slot];
+            if (list.size() >= kMaxSmsRecords) list.erase(list.begin());
+            SmsStore::Rec r;
+            r.used = true;
+            r.index = st.next_index[slot]++;
+            r.ts = ts;
+            r.pdu = pdu;
+            list.push_back(r);
+            rec = sms::Record{r.index, r.pdu};
+        }
+        enqueue_indication(sms::kStatusReceive, 0, sms::records_payload(sms::kFlagNew, {rec}), kAdapterNames[slot]);
+        PN_INFO("[wwan] SMS in slot=%d index=%u %zu B", slot, rec.index, pdu.size());
+        return true;
+    }
+    if (std::strncmp(text, "sms result ", 11) == 0) {
+        unsigned id = 0;
+        char outcome[8] = {};
+        unsigned long long ref = 0;
+        int err = 0;
+        if (std::sscanf(text + 11, "%u %7s %llu %d", &id, outcome, &ref, &err) != 4) return false;
+        SmsStore::Pending p;
+        {
+            SmsStore& st = sms_store();
+            std::lock_guard lk(st.mu);
+            auto it = st.pending.find(id);
+            if (it == st.pending.end()) {
+                PN_REFUSED("[wwan] SMS result #%u for a request that is not waiting", id);
+                return false;
+            }
+            p = it->second;
+            st.pending.erase(it);
+        }
+        const bool ok = std::strcmp(outcome, "ok") == 0;
+        const auto payload = sms::send_status(ok ? static_cast<u32>(ref) : 0u, ok ? 0u : static_cast<u32>(err),
+                                              ok ? sms::kWwanStatusSuccess : sms::kWwanStatusSmsOperationNotSupported);
+        enqueue_indication(sms::kStatusSend, p.req_id, payload, p.iface);
+        PN_INFO("[wwan] SMS send #%u %s", id, ok ? "accepted by Android" : "failed");
+        return true;
+    }
+    return false;
+}
 
 std::shared_ptr<File> wwan_open(const std::u16string& device) {
     if (device != u"WWANPROT") return nullptr;
@@ -683,13 +861,17 @@ NTSTATUS wwan_ioctl(Call& c, const std::shared_ptr<File>& f, u32 code, u64 in, u
                     oid, slot, data_len, extra_len, static_cast<unsigned long long>(req_id), out_len);
             u32 status_code = 0;
             std::vector<u8> payload;
-            if (handle_oid(hub, oid, true, slot, status_code, payload)) {
-                auto pkt = build_indication(status_code, req_id, payload, kAdapterNames[slot]);
-                {
-                    std::lock_guard lk(hub.mu);
-                    hub.indications.push_back(std::move(pkt));
+            bool deferred = false;
+            const u8* data = (in_len > 0x18u && data_len <= in_len - 0x18u) ? gp<const u8>(in + 0x18u) : nullptr;
+            if (handle_oid(hub, oid, true, slot, data, data ? data_len : 0u, req_id, status_code, payload, deferred)) {
+                if (!deferred) {
+                    auto pkt = build_indication(status_code, req_id, payload, kAdapterNames[slot]);
+                    {
+                        std::lock_guard lk(hub.mu);
+                        hub.indications.push_back(std::move(pkt));
+                    }
+                    retry_io();
                 }
-                retry_io();
             }
             complete_io(c, c.arg(1), c.arg(4), st::SUCCESS, 0);
             return st::SUCCESS;
@@ -708,7 +890,9 @@ NTSTATUS wwan_ioctl(Call& c, const std::shared_ptr<File>& f, u32 code, u64 in, u
                     oid, slot, data_len, extra_len, static_cast<unsigned long long>(req_id), out_len);
             u32 status_code = 0;
             std::vector<u8> payload;
-            if (!handle_oid(hub, oid, false, slot, status_code, payload)) {
+            bool deferred = false;
+            const u8* data = (in_len > 0x20u && data_len <= in_len - 0x20u) ? gp<const u8>(in + 0x20u) : nullptr;
+            if (!handle_oid(hub, oid, false, slot, data, data ? data_len : 0u, req_id, status_code, payload, deferred)) {
                 PN_REFUSED("[wwan] unsupported oid=0x%x slot=%zu", oid, slot);
                 return st::NOT_SUPPORTED;
             }

@@ -218,17 +218,8 @@ class Cellular(private val context: Context) {
         runCatching { connectivity.registerNetworkCallback(req, cb, main) }
     }
 
-    private fun subscriptionIdForSlot(slot: Int): Int {
-        val subs = subscriptions ?: return SubscriptionManager.INVALID_SUBSCRIPTION_ID
-        return runCatching {
-            if (Build.VERSION.SDK_INT >= 34) {
-                SubscriptionManager.getSubscriptionId(slot)
-            } else {
-                val ids = subs.getSubscriptionIds(slot)
-                if (ids != null && ids.isNotEmpty()) ids[0] else SubscriptionManager.INVALID_SUBSCRIPTION_ID
-            }
-        }.getOrDefault(SubscriptionManager.INVALID_SUBSCRIPTION_ID)
-    }
+    private fun subscriptionIdForSlot(slot: Int): Int =
+        if (subscriptions == null) SubscriptionManager.INVALID_SUBSCRIPTION_ID else Sims.subscriptionForSlot(context, slot)
 
     private fun refreshSlots() {
         stopAllWatchers()
@@ -374,6 +365,12 @@ class Cellular(private val context: Context) {
         val base = telephony
         val simState = runCatching { base?.getSimState(slot) ?: TelephonyManager.SIM_STATE_UNKNOWN }
             .getOrDefault(TelephonyManager.SIM_STATE_UNKNOWN)
+        // A card that is here but asks for its PIN, or is locked to a network, is a card: Windows shows it as such
+        // instead of "No SIM". Only ABSENT, NOT_READY and UNKNOWN mean that nothing is in the slot.
+        val cardPresent = simState == TelephonyManager.SIM_STATE_READY ||
+            simState == TelephonyManager.SIM_STATE_PIN_REQUIRED ||
+            simState == TelephonyManager.SIM_STATE_PUK_REQUIRED ||
+            simState == TelephonyManager.SIM_STATE_NETWORK_LOCKED
 
         if (permitted && base != null) {
             val subId = subscriptionIdForSlot(slot)
@@ -389,7 +386,7 @@ class Cellular(private val context: Context) {
                     val roaming = runCatching { mgr.isNetworkRoaming }.getOrDefault(false)
                     val isDefaultData = subId == SubscriptionManager.getDefaultDataSubscriptionId()
                     val svc = w?.service ?: runCatching { mgr.serviceState }.getOrNull()
-                    val simPresent = simState == TelephonyManager.SIM_STATE_READY || simMccmnc.length >= 5
+                    val simPresent = cardPresent || simMccmnc.length >= 5
                     val svcState = svc?.state
                     val inService = simPresent && (
                         svcState == ServiceState.STATE_IN_SERVICE ||
@@ -436,16 +433,18 @@ class Cellular(private val context: Context) {
                     )
                 }
             }
+            // The subscription is not known yet (Android loads them late after a boot), but the card may be there:
+            // report the card without carrier, rather than telling Windows that no SIM is in the phone.
             return Snapshot(
                 slot = slot,
-                simPresent = simState == TelephonyManager.SIM_STATE_READY,
+                simPresent = cardPresent,
                 hasPhonePermission = true,
             )
         }
 
         // Without READ_PHONE_STATE, only mirror active mobile data on slot 0 via ConnectivityManager.
         if (slot == 0) {
-            val hasSimHardware = simState == TelephonyManager.SIM_STATE_READY
+            val hasSimHardware = cardPresent
             val opName = runCatching { base?.networkOperatorName?.takeIf { it.isNotBlank() } }.getOrNull()
             val simPresent = hasSimHardware || dataUp || opName != null
             return Snapshot(

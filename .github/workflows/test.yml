@@ -44,6 +44,15 @@ jobs:
             echo "::group::$c"; cargo test --locked --manifest-path "$c/Cargo.toml" --target-dir "$RUNNER_TEMP/target"; echo "::endgroup::"
           done
 
+  # The phone bridge's own codecs, which are plain C++ and Kotlin: no Android SDK, no device, a few seconds.
+  bridge:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - name: SMS codec (kernel)
+        run: kernel/tests/host/run.sh
+
   sources:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
