@@ -120,6 +120,14 @@ jobs:
             -Pw10m.imageRepo="${{ steps.image.outputs.image_repo }}" \
             -Pw10m.imageTag="${{ steps.image.outputs.image_tag }}" \
             -Pw10m.updateRepo="${{ github.repository }}"
+          # A unit-test task with nothing to run also succeeds, so the results are counted: no tests is a failure.
+          RESULTS="$PWD/build/test-results/testDebugUnitTest"
+          ls "$RESULTS"/*.xml
+          RAN=$(grep -h -o 'tests="[0-9]*"' "$RESULTS"/*.xml | grep -o '[0-9]*' | awk '{n+=$1} END {print n+0}')
+          FAILED=$(grep -h -o 'failures="[0-9]*"' "$RESULTS"/*.xml | grep -o '[0-9]*' | awk '{n+=$1} END {print n+0}')
+          echo "unit tests: $RAN run, $FAILED failed"
+          [ "$RAN" -ge 10 ] || { echo "::error::only $RAN unit test(s) ran"; exit 1; }
+          [ "$FAILED" -eq 0 ] || { echo "::error::$FAILED unit test(s) failed"; exit 1; }
 
       - name: App (debug)
         run: |
