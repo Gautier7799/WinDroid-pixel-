@@ -115,7 +115,7 @@ class SmsPduTest {
 
     @Test
     fun `a submit that carries its own validity period is read`() {
-        val m = SmsPdu.decode(bytes("11000C919471010000100000AAC8329BFD06"), withSmsc = false)!!
+        val m = SmsPdu.decode(bytes("11000C919471010000100000AA05C8329BFD06"), withSmsc = false)!!
         assertEquals("+491710000001", m.address)
         assertEquals("Hello", m.text)
         assertEquals(0, m.ref)

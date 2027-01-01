@@ -39,6 +39,9 @@ class SmsInbox(private val store: SmsStore, private val clock: () -> Long = Syst
         val delivered: Boolean = false,
     )
 
+    /** The last time a part of this group arrived, and how long parts may keep arriving before it is given up. */
+    private val groupAge = HashMap<String, Long>()
+    private val groupLifeMs = 30 * 60 * 1000L
     private val seen = LinkedHashSet<String>()
     private val parts = LinkedHashMap<String, MutableList<Part>>()  // group key -> parts, in arrival order
     private val ready = ArrayList<Complete>()
@@ -54,10 +57,6 @@ class SmsInbox(private val store: SmsStore, private val clock: () -> Long = Syst
      */
     private fun groupKey(p: Part): String =
         if (p.ref == null || p.total == null) "" else "${p.slot}|${p.address}|${p.ref}|${p.total}"
-
-    /** The last time a part of this group arrived, and how long parts may keep arriving before it is given up. */
-    private val groupAge = HashMap<String, Long>()
-    private val groupLifeMs = 30 * 60 * 1000L
 
     private fun pruneStale(now: Long) {
         val old = groupAge.filterValues { now - it > groupLifeMs }.keys.toList()
