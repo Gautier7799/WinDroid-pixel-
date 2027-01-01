@@ -43,12 +43,9 @@ object Sims {
         return slot ?: 0
     }
 
+    /** A manager for one subscription: the only public way to ask a single SIM about its own call. */
     private fun callState(tm: TelephonyManager, subId: Int): Int =
-        if (Build.VERSION.SDK_INT >= 33) {
-            tm.getCallStateForSubscription(subId)
-        } else {
-            tm.createForSubscriptionId(subId).callState
-        }
+        runCatching { tm.createForSubscriptionId(subId).callState }.getOrDefault(TelephonyManager.CALL_STATE_IDLE)
 
     /** The slot a subscription is in, or -1 when Android does not know it. */
     fun slotForSubscription(subId: Int): Int = runCatching {
